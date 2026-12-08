@@ -45,7 +45,9 @@ export async function readJson(request) {
     throw badRequest('גוף הבקשה אינו JSON תקין');
 }
 
-export const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
+// תווים בלתי נראים שנדבקים בהעתקה מטקסט עברי (סימני כיוון RLM/LRM, רווח אפס, BOM) — מוסרים מכל שדה
+export const stripInvisible = v => String(v ?? '').replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u00AD]/g, '');
+export const str = (v, max = 200) => stripInvisible(v).trim().slice(0, max);
 export const int = v => {
     const n = Number(v);
     return Number.isInteger(n) ? n : null;

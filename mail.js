@@ -10,7 +10,8 @@ const FONT = `system-ui,-apple-system,'Segoe UI',Arial,sans-serif`;
 const C = { bg: '#f1f5f9', card: '#ffffff', border: '#e2e8f0', text: '#0f172a', body: '#334155', muted: '#64748b', primary: '#2563eb', dark: '#1e3a8a', soft: '#eff6ff' };
 
 export const validEmail = e => /^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(String(e || ''));
-export const normalizeEmail = e => String(e || '').trim().toLowerCase();
+// כתובת מייל: בלי תווים בלתי נראים, בלי רווחים, אותיות קטנות
+export const normalizeEmail = e => String(e || '').replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u00AD\s]/g, '').toLowerCase();
 
 // cfg = getConfig(env) מתוך settings.js
 export const mailReady = cfg => !!(cfg.resend_api_key && cfg.mail_from);
