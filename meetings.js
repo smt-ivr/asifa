@@ -79,8 +79,22 @@ export async function updateMeeting(request, env, ctx, id) {
     }
     let closes = b.booking_closes_at !== undefined ? (str(b.booking_closes_at, 16).replace('T', ' ') || null) : m.booking_closes_at;
     if (closes && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(closes)) throw badRequest('מועד סגירת ההרשמה לא תקין');
-    const stmts = [env.DB.prepare(`UPDATE ${t.meetings} SET name = ?, meeting_date = ?, durations = ?, notes = ?, phone_status = ?, booking_closes_at = ?, updated_at = ? WHERE id = ?`)
-        .bind(name, date, JSON.stringify(durations), b.notes !== undefined ? (str(b.notes, 1000) || null) : m.notes, phoneStatus, closes, getLocalTime(), id)];
+    // פתיחת ההרשמה: מועד כללי, ומועד מוקדם למשפחות עם early_min_kids ילדים ומעלה
+    const dt = (k, cur) => {
+        if (b[k] === undefined) return cur;
+        const v = str(b[k], 16).replace('T', ' ') || null;
+        if (v && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(v)) throw badRequest('מועד לא תקין');
+        return v;
+    };
+    const openAt = dt('open_at', m.open_at), earlyAt = dt('early_open_at', m.early_open_at);
+    const earlyKids = b.early_min_kids !== undefined ? Math.min(10, Math.max(2, int(b.early_min_kids) || 2)) : (m.early_min_kids || 2);
+    // זמן פתוח בכל כיתה: auto = לפי הביקוש (לא נוכל להגיע מקצר מהסוף), all = כל השעות
+    const capMode = b.capacity_mode === 'all' || b.capacity_mode === 'auto' ? b.capacity_mode : (m.capacity_mode || 'auto');
+    const capMargin = b.capacity_margin !== undefined ? Math.min(20, Math.max(0, int(b.capacity_margin) || 0)) : (m.capacity_margin ?? 1);
+    const stmts = [env.DB.prepare(`UPDATE ${t.meetings} SET name = ?, meeting_date = ?, durations = ?, notes = ?, phone_status = ?, booking_closes_at = ?,
+            open_at = ?, early_open_at = ?, early_min_kids = ?, capacity_mode = ?, capacity_margin = ?, updated_at = ? WHERE id = ?`)
+        .bind(name, date, JSON.stringify(durations), b.notes !== undefined ? (str(b.notes, 1000) || null) : m.notes, phoneStatus, closes,
+            openAt, earlyAt, earlyKids, capMode, capMargin, getLocalTime(), id)];
 
     if (Array.isArray(b.classes)) {
         const { results: all } = await env.DB.prepare(`SELECT id, name FROM ${t.classes}`).all();

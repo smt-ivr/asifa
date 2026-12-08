@@ -5,11 +5,10 @@
 import { get, put, esc, $, $$, ok, fail, phoneFmt, emptyState } from './client-app.js';
 
 const ACTIONS = { call: 'שיחה נכנסת', book: 'קביעת פגישה', cancel: 'ביטול פגישה', absent: 'לא נוכל להגיע', link_phone: 'שמירת מספר', bad_id: 'ת״ז לא נמצאה' };
-
 const TEXTS = [
-    ['welcome_text', 'פתיחה', 'מוקרא בתחילת כל שיחה. {מוסד} = שם המוסד'],
+    ['welcome_text', 'פתיחה', 'מוקרא בתחילת השיחה, לפני "שלום" ושם ההורה. {מוסד} = שם המוסד'],
     ['closed_text', 'כשאין אסיפה פעילה בטלפון', ''],
-    ['locked_text', 'כשההרשמה נסגרה', 'ההורים עדיין יכולים לשמוע את הפגישות ולעדכן שלא יגיעו'],
+    ['locked_text', 'כשההרשמה נסגרה', 'ההורים עדיין שומעים את הפגישות ויכולים לעדכן שלא יגיעו'],
     ['locked_note', 'משפט נוסף כשההרשמה נסגרה', 'לדוגמה: לשינויים נא לפנות למזכירות'],
     ['unknown_text', 'מספר לא מוכר', '']
 ];
@@ -26,17 +25,17 @@ export const PhoneView = {
         const [d, calls] = await Promise.all([get('/phone-settings'), get('/calls').catch(() => [])]);
         const s = d.settings;
         el.innerHTML = `
-            <div class="page-head"><div><h2><i class="fas fa-phone-alt"></i> הגדרות הקו הטלפוני</h2><p>מה ההורים שומעים ומה מותר להם לעשות בטלפון</p></div>
+            <div class="page-head"><div><h2><i class="fas fa-phone-alt"></i> הגדרות הקו הטלפוני</h2><p>מה ההורים שומעים ומה מותר להם בטלפון. פתיחת ההרשמה וקדימות — בהגדרות האסיפה</p></div>
                 <div class="actions"><button class="btn btn-primary" id="pSave"><i class="fas fa-save"></i> שמירה</button></div></div>
             <div class="grid-2">
                 <div class="card">
                     <h3><i class="fas fa-plug"></i> חיבור לימות המשיח</h3>
-                    <p class="text-muted" style="margin:4px 0 8px">בשלוחה (ext.ini) — בלי פרמטרים בקישור, המזהה של המוסד בנתיב:</p>
+                    <p class="text-muted" style="margin:4px 0 8px">בהגדרות השלוחה (ext.ini). אין פרמטרים בקישור — המזהה של המוסד בנתיב:</p>
                     <pre class="input ltr-input" style="white-space:pre-wrap;font-family:monospace;min-height:0;direction:ltr;text-align:left">${esc(d.ext_ini)}</pre>
                     <button class="btn btn-sm btn-outline" id="pCopy" style="margin-top:6px"><i class="fas fa-copy"></i> העתקת הקישור</button>
                     <label class="field" style="margin-top:14px"><span>מספרי חיוג של המוסד (לא חובה)</span>
                         <input class="input ltr-input" id="pDids" value="${esc(d.dids.join(', '))}" placeholder="0771234567">
-                        <small>זיהוי נוסף של המוסד לפי המספר שחייגו אליו, אם אותה שלוחה משרתת כמה מספרים</small></label>
+                        <small>זיהוי נוסף של המוסד לפי המספר שחייגו אליו</small></label>
                     ${d.can_change_manager ? `<div class="field" style="margin-top:14px"><span>מי מנהל את הגדרות הטלפון של המוסד</span>
                         <label class="check"><input type="radio" name="pMgr" value="super" ${d.managed_by !== 'tenant' ? 'checked' : ''}> אני (מנהל המערכת) — המוסד לא רואה את המסך הזה</label>
                         <label class="check"><input type="radio" name="pMgr" value="tenant" ${d.managed_by === 'tenant' ? 'checked' : ''}> המוסד עצמו</label></div>` : ''}
@@ -53,7 +52,6 @@ export const PhoneView = {
                 <div class="form-grid" style="margin-top:10px">
                     ${TEXTS.map(([k, label, hint]) => `<label class="field full"><span>${label}</span><input class="input" data-text="${k}" value="${esc(s[k])}" placeholder="${esc(d.defaults[k])}">${hint ? `<small>${hint}</small>` : ''}</label>`).join('')}
                 </div>
-                <p class="text-muted" style="margin-top:8px">ההודעות מוקראות בהקראה ממוחשבת. סימני פיסוק ומקפים מוסרים אוטומטית.</p>
             </div>
             <div class="card flush">
                 <div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-history"></i> יומן שיחות</h3><span class="text-muted">300 האחרונות</span></div>

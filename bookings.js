@@ -7,6 +7,12 @@
 //  כל פרק תפוס נרשם ב-booking_slots עם מפתח (אסיפה, כיתה, פרק) — שני הורים
 //  לא יכולים לקבל אותה שעה גם בלחיצה בו-זמנית.
 //  הורה לכמה ילדים: אין תורים חופפים, וההצעה הראשונה קרובה לתורים של האחים.
+//
+//  חלון פתוח לפי הביקוש (capacity_mode = 'auto'):
+//    הזמן הפתוח בכל כיתה = מה שכבר נקבע + (תלמידים שעוד לא קבעו ולא הודיעו שלא יגיעו × האורך הקצר) + מרווח.
+//    כך "לא נוכל להגיע" מקצר את הזמן של המלמד מהסוף, ותורים בסוף נפתחים רק כשמתמלא
+//    (למשל כשבוחרים 10 דקות). לעולם לא נחתך תור שכבר נקבע. 'all' = כל השעות פתוחות.
+//  פרק שחסם מנהל: booking_slots עם booking_id = 0.
 // ============================================================
 import { ApiError } from './http.js';
 import { getLocalTime, toMinutes } from './time.js';
@@ -43,15 +49,36 @@ export async function familyBusy(env, tenantId, meetingId, familyIds, exceptStud
     return results.map(b => [b.start_min, b.start_min + b.duration]);
 }
 
+// סוף הזמן הפתוח להרשמה בכיתה (בדקות). meeting: שורת האסיפה (capacity_mode, capacity_margin)
+export async function windowEnd(env, tenantId, meeting, setup) {
+    if (meeting.capacity_mode === 'all') return setup.end;
+    const t = tables(tenantId);
+    const r = await env.DB.prepare(`SELECT
+            (SELECT COUNT(*) FROM ${t.students} WHERE class_id = ?2) students,
+            (SELECT COUNT(*) FROM ${t.absences} a JOIN ${t.students} s ON s.id = a.student_id WHERE a.meeting_id = ?1 AND s.class_id = ?2) absent,
+            (SELECT COUNT(*) FROM ${t.bookings} WHERE meeting_id = ?1 AND class_id = ?2) booked,
+            (SELECT COALESCE(SUM(duration), 0) FROM ${t.bookings} WHERE meeting_id = ?1 AND class_id = ?2) booked_minutes,
+            (SELECT COALESCE(MAX(start_min + duration), 0) FROM ${t.bookings} WHERE meeting_id = ?1 AND class_id = ?2) last_end`)
+        .bind(meeting.id, setup.class_id).first();
+    const min = setup.durations[0] || 5;
+    const waiting = Math.max(0, r.students - r.booked - r.absent);
+    const need = r.booked_minutes + waiting * min + Math.max(0, meeting.capacity_margin ?? 1) * min;
+    const end = setup.start + Math.ceil(need / setup.step) * setup.step;
+    return Math.min(setup.end, Math.max(end, r.last_end));
+}
+
 // כל שעות ההתחלה הפנויות לתור באורך duration, כרונולוגי
 // own: הפגישה הנוכחית של התלמיד אם כבר ידועה (חוסך שאילתה); undefined = לשלוף
-export async function availableStarts(env, tenantId, meetingId, setup, duration, studentId, busy = [], own) {
+// limit: סוף הזמן הפתוח (windowEnd); ברירת מחדל — סוף שעות הכיתה
+export async function availableStarts(env, tenantId, meetingId, setup, duration, studentId, busy = [], own, limit) {
     const t = tables(tenantId);
     if (own === undefined) own = await bookingOf(env, tenantId, meetingId, studentId);
     const { results } = await env.DB.prepare(`SELECT slot_min, booking_id FROM ${t.slots} WHERE meeting_id = ? AND class_id = ?`).bind(meetingId, setup.class_id).all();
     const taken = new Set(results.filter(r => !own || r.booking_id !== own.id).map(r => r.slot_min));
+    // (מי שכבר קבע ומשנה — הפגישה שלו כבר נספרת בחלון)
+    const end = Math.min(setup.end, limit ?? setup.end);
     const out = [];
-    for (let s = setup.start; s + duration <= setup.end; s += setup.step) {
+    for (let s = setup.start; s + duration <= end; s += setup.step) {
         let ok = true;
         for (let x = s; x < s + duration; x += setup.step) if (taken.has(x)) { ok = false; break; }
         if (ok && busy.some(([a, b]) => s < b && s + duration > a)) ok = false;
@@ -67,9 +94,10 @@ export function preferredOrder(starts, busy, duration) {
     return [...starts].sort((x, y) => dist(x) - dist(y) || x - y);
 }
 
-export async function book(env, tenantId, { meetingId, setup, studentId, start, duration, source, phone = null, busy = [] }) {
+// limit: סוף הזמן הפתוח (מהקו הטלפוני); undefined = כל שעות הכיתה (מנהל באתר)
+export async function book(env, tenantId, { meetingId, setup, studentId, start, duration, source, phone = null, busy = [], limit }) {
     if (!setup.durations.includes(duration)) throw new ApiError(400, 'bad_duration', 'אורך הפגישה אינו מותר בכיתה זו');
-    const starts = await availableStarts(env, tenantId, meetingId, setup, duration, studentId, busy);
+    const starts = await availableStarts(env, tenantId, meetingId, setup, duration, studentId, busy, undefined, limit);
     if (!starts.includes(start)) throw new ApiError(409, 'slot_taken', 'השעה שנבחרה כבר אינה פנויה');
     const t = tables(tenantId);
     const now = getLocalTime();
@@ -119,4 +147,19 @@ export async function familyOf(env, tenantId, studentId) {
     const ids = results.map(r => r.id);
     if (!ids.includes(studentId)) ids.push(studentId);
     return ids;
+}
+
+// ---------- חסימת שעה ע"י מנהל ----------
+export async function blockSlot(env, tenantId, meetingId, setup, slotMin) {
+    if (slotMin < setup.start || slotMin >= setup.end || (slotMin - setup.start) % setup.step) throw new ApiError(400, 'bad_slot', 'שעה לא תקינה לכיתה זו');
+    try {
+        await env.DB.prepare(`INSERT INTO ${tables(tenantId).slots} (meeting_id, class_id, slot_min, booking_id) VALUES (?, ?, ?, 0)`).bind(meetingId, setup.class_id, slotMin).run();
+    } catch (e) {
+        if (/UNIQUE|PRIMARY KEY|constraint/i.test(e.message)) throw new ApiError(409, 'slot_taken', 'השעה תפוסה');
+        throw e;
+    }
+}
+
+export async function unblockSlot(env, tenantId, meetingId, classId, slotMin) {
+    await env.DB.prepare(`DELETE FROM ${tables(tenantId).slots} WHERE meeting_id = ? AND class_id = ? AND slot_min = ? AND booking_id = 0`).bind(meetingId, classId, slotMin).run();
 }

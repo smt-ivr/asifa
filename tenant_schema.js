@@ -124,6 +124,15 @@ const VERSIONS = [
             created_at TEXT NOT NULL
         )`
     ]
+    ,
+    // גרסה 3 — פתיחת הרשמה מתוזמנת עם קדימות למשפחות גדולות, וחלון תורים לפי הביקוש
+    t => [
+        `ALTER TABLE ${t.meetings} ADD COLUMN open_at TEXT`,
+        `ALTER TABLE ${t.meetings} ADD COLUMN early_open_at TEXT`,
+        `ALTER TABLE ${t.meetings} ADD COLUMN early_min_kids INTEGER NOT NULL DEFAULT 2`,
+        `ALTER TABLE ${t.meetings} ADD COLUMN capacity_mode TEXT NOT NULL DEFAULT 'auto'`,
+        `ALTER TABLE ${t.meetings} ADD COLUMN capacity_margin INTEGER NOT NULL DEFAULT 1`
+    ]
 ];
 
 export const LATEST = VERSIONS.length;

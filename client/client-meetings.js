@@ -110,6 +110,13 @@ async function renderDetail(el, id) {
                     ${[['closed', 'סגורה'], ['open', 'פתוחה להרשמה'], ['locked', 'נסגרה — שמיעה בלבד']].map(([k, l]) => `<label class="chip ${m.phone_status === k ? 'on' : ''}"><input type="radio" name="mPhone" value="${k}" ${m.phone_status === k ? 'checked' : ''}>${l}</label>`).join('')}</div>
                     <small>רק אסיפה אחת יכולה להיות פעילה בטלפון בכל זמן</small></div>
                 <label class="field"><span>סגירת ההרשמה אוטומטית</span><input class="input" type="datetime-local" id="mCloses" value="${esc((m.booking_closes_at || '').replace(' ', 'T'))}"><small>ריק = רק ידנית. אחרי המועד ההורים יוכלו רק לשמוע</small></label>
+                <label class="field"><span>פתיחת ההרשמה לכולם</span><input class="input" type="datetime-local" id="mOpenAt" value="${esc((m.open_at || '').replace(' ', 'T'))}"><small>ריק = מיד כשהמצב "פתוחה להרשמה". מי שמתקשר לפני כן שומע מתי ההרשמה נפתחת לו</small></label>
+                <div class="field"><span>קדימות למשפחות עם כמה ילדים</span>
+                    <div class="toolbar"><span class="text-muted">משפחות עם</span><input class="input" type="number" min="2" max="10" id="mEarlyKids" value="${esc(m.early_min_kids || 2)}" style="width:70px"><span class="text-muted">ילדים ומעלה — פתיחה ב:</span></div>
+                    <input class="input" type="datetime-local" id="mEarlyAt" value="${esc((m.early_open_at || '').replace(' ', 'T'))}" style="margin-top:6px"><small>ריק = בלי קדימות. נספרים הילדים המשתתפים באסיפה עם אותו טלפון</small></div>
+                <div class="field full"><span>הזמן הפתוח להרשמה בכל כיתה</span><div class="chips">
+                    ${[['auto', 'לפי הביקוש (מומלץ)'], ['all', 'כל השעות פתוחות']].map(([k, l]) => `<label class="chip ${(m.capacity_mode || 'auto') === k ? 'on' : ''}"><input type="radio" name="mCap" value="${k}" ${(m.capacity_mode || 'auto') === k ? 'checked' : ''}>${l}</label>`).join('')}</div>
+                    <small>לפי הביקוש: פתוח רק הזמן שנדרש לתלמידים שעוד לא הודיעו שלא יגיעו, ועוד <input type="number" min="0" max="20" id="mMargin" value="${esc(m.capacity_margin ?? 1)}" style="width:50px"> פגישות רזרבה. כל "לא נוכל להגיע" מקצר מהסוף, והסוף נפתח כשמתמלא. פגישה שנקבעה לא נחתכת לעולם.</small></div>
             </div>
         </div>
 
@@ -200,7 +207,9 @@ async function renderDetail(el, id) {
         try {
             const phoneStatus = ($('input[name=mPhone]:checked', el) || {}).value;
             await put(`/meetings/${id}`, { name: $('#mName', el).value, meeting_date: $('#mDate', el).value, notes: $('#mNotes', el).value, durations, classes,
-                phone_status: phoneStatus, booking_closes_at: $('#mCloses', el).value });
+                phone_status: phoneStatus, booking_closes_at: $('#mCloses', el).value,
+                open_at: $('#mOpenAt', el).value, early_open_at: $('#mEarlyAt', el).value, early_min_kids: +$('#mEarlyKids', el).value,
+                capacity_mode: ($('input[name=mCap]:checked', el) || {}).value, capacity_margin: +$('#mMargin', el).value });
             dirty.v = false;
             ok('האסיפה נשמרה');
             renderDetail(el, id);

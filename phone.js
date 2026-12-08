@@ -12,12 +12,12 @@ import { readJson, str, int, badRequest, notFound, forbidden, conflict } from '.
 import { requireTenant } from './auth.js';
 import { getLocalTime } from './time.js';
 import { tables } from './tenant_schema.js';
-import { cancelBooking } from './bookings.js';
+import { cancelBooking, classSetup, windowEnd, availableStarts, book, blockSlot, unblockSlot, familyOf, familyBusy } from './bookings.js';
 import { getConfig } from './settings.js';
 
 export const PHONE_DEFAULTS = {
     enabled: true,
-    welcome_text: 'שלום וברוכים הבאים למערכת קביעת התורים לאסיפת ההורים של {מוסד}',
+    welcome_text: 'שלום וברוכים הבאים למערכת קביעת הפגישות לאסיפת ההורים של {מוסד}',
     closed_text: 'כרגע אין אסיפת הורים פתוחה להרשמה',
     locked_text: 'ההרשמה לאסיפה נסגרה',
     locked_note: '',
@@ -107,7 +107,18 @@ export async function meetingBookings(env, ctx, meetingId) {
         time: r.start_min !== null ? hhmm(r.start_min) : null, end_time: r.start_min !== null ? hhmm(r.start_min + r.duration) : null }));
     const totals = { students: rows.length, booked: rows.filter(r => r.status === 'booked').length, absent: rows.filter(r => r.status === 'absent').length };
     totals.missing = totals.students - totals.booked - totals.absent;
-    return { rows, totals };
+    // לכל כיתה: שעות, הזמן הפתוח כרגע (לפי הביקוש) ושעות שנחסמו ע"י מנהל
+    const meeting = await env.DB.prepare(`SELECT * FROM ${t.meetings} WHERE id = ?`).bind(meetingId).first();
+    const { results: mcs } = await env.DB.prepare(`SELECT class_id FROM ${t.meetingClasses} WHERE meeting_id = ?`).bind(meetingId).all();
+    const { results: blocked } = await env.DB.prepare(`SELECT class_id, slot_min FROM ${t.slots} WHERE meeting_id = ? AND booking_id = 0 ORDER BY slot_min`).bind(meetingId).all();
+    const classes = {};
+    for (const { class_id } of mcs) {
+        const setup = await classSetup(env, ctx.tenant.id, meetingId, class_id);
+        const open = await windowEnd(env, ctx.tenant.id, meeting, setup);
+        classes[class_id] = { start: hhmm(setup.start), end: hhmm(setup.end), open_until: hhmm(open), step: setup.step, durations: setup.durations,
+            blocked: blocked.filter(b => b.class_id === class_id).map(b => hhmm(b.slot_min)) };
+    }
+    return { rows, totals, classes, capacity_mode: meeting.capacity_mode, phone_status: meeting.phone_status };
 }
 
 export async function deleteBooking(env, ctx, meetingId, studentId) {
@@ -135,3 +146,60 @@ export async function callLog(env, ctx) {
 }
 
 export { int, badRequest, getLocalTime };
+
+// ---------- שליטה תוך כדי תנועה (מנהל) ----------
+const toMin = s => (/^\d{1,2}:\d{2}$/.test(String(s || '')) ? +s.split(':')[0] * 60 + +s.split(':')[1] : null);
+
+async function setupFor(env, ctx, meetingId, classId) {
+    requireTenant(ctx);
+    const setup = await classSetup(env, ctx.tenant.id, meetingId, classId);
+    if (!setup) throw notFound('הכיתה אינה משתתפת באסיפה');
+    return setup;
+}
+
+// POST /meetings/:id/blocks { class_id, time }   ·   DELETE /meetings/:id/blocks { class_id, time }
+export async function addBlock(request, env, ctx, meetingId) {
+    const b = await readJson(request);
+    const setup = await setupFor(env, ctx, meetingId, int(b.class_id));
+    const m = toMin(b.time);
+    if (m === null) throw badRequest('שעה לא תקינה');
+    await blockSlot(env, ctx.tenant.id, meetingId, setup, m);
+    return { blocked: true };
+}
+export async function removeBlock(request, env, ctx, meetingId) {
+    const b = await readJson(request);
+    requireTenant(ctx);
+    const m = toMin(b.time);
+    if (m === null) throw badRequest('שעה לא תקינה');
+    await unblockSlot(env, ctx.tenant.id, meetingId, int(b.class_id), m);
+    return { unblocked: true };
+}
+
+// GET /meetings/:id/free?student_id=&duration=   — שעות פנויות לקביעה ע"י מנהל (כל שעות הכיתה, לא רק הזמן הפתוח)
+export async function freeTimes(env, ctx, meetingId, url) {
+    requireTenant(ctx);
+    const t = tables(ctx.tenant.id);
+    const st = await env.DB.prepare(`SELECT * FROM ${t.students} WHERE id = ?`).bind(int(url.searchParams.get('student_id'))).first();
+    if (!st) throw notFound('התלמיד לא נמצא');
+    const setup = await setupFor(env, ctx, meetingId, st.class_id);
+    const duration = int(url.searchParams.get('duration')) || setup.durations[0];
+    const busy = await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, st.id), st.id);
+    const starts = await availableStarts(env, ctx.tenant.id, meetingId, setup, duration, st.id, busy);
+    const meeting = await env.DB.prepare(`SELECT * FROM ${t.meetings} WHERE id = ?`).bind(meetingId).first();
+    return { durations: setup.durations, duration, starts: starts.map(hhmm), open_until: hhmm(await windowEnd(env, ctx.tenant.id, meeting, setup)) };
+}
+
+// POST /meetings/:id/bookings { student_id, time, duration }  — קביעה/הזזה ע"י מנהל
+export async function adminBook(request, env, ctx, meetingId) {
+    requireTenant(ctx);
+    const t = tables(ctx.tenant.id);
+    const b = await readJson(request);
+    const st = await env.DB.prepare(`SELECT * FROM ${t.students} WHERE id = ?`).bind(int(b.student_id)).first();
+    if (!st) throw notFound('התלמיד לא נמצא');
+    const setup = await setupFor(env, ctx, meetingId, st.class_id);
+    const start = toMin(b.time);
+    if (start === null) throw badRequest('שעה לא תקינה');
+    const busy = await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, st.id), st.id);
+    await book(env, ctx.tenant.id, { meetingId, setup, studentId: st.id, start, duration: int(b.duration) || setup.durations[0], source: 'web', busy });
+    return { booked: true };
+}

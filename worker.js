@@ -27,7 +27,7 @@ import { listClasses, createClass, updateClass, deleteClass } from './classes.js
 import { listStudents, createStudent, updateStudent, deleteStudent, deleteStudents, importStudents } from './students.js';
 import { listMeetings, createMeeting, meetingDetails, updateMeeting, deleteMeeting } from './meetings.js';
 import { dashboard } from './dashboard.js';
-import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, updateAbsence, callLog } from './phone.js';
+import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, updateAbsence, callLog, addBlock, removeBlock, freeTimes, adminBook } from './phone.js';
 import { handleYemot } from './yemot.js';
 
 const API_VERSION = '2.0.0';
@@ -92,6 +92,10 @@ const ROUTES = [
     ['DELETE', /^\/meetings\/(\d+)$/, (r, e, c, p) => deleteMeeting(e, c, +p[1])],
     ['GET', /^\/meetings\/(\d+)\/bookings$/, (r, e, c, p) => meetingBookings(e, c, +p[1])],
     ['DELETE', /^\/meetings\/(\d+)\/bookings\/(\d+)$/, (r, e, c, p) => deleteBooking(e, c, +p[1], +p[2])],
+    ['POST', /^\/meetings\/(\d+)\/bookings$/, (r, e, c, p) => adminBook(r, e, c, +p[1])],
+    ['GET', /^\/meetings\/(\d+)\/free$/, (r, e, c, p, u) => freeTimes(e, c, +p[1], u)],
+    ['POST', /^\/meetings\/(\d+)\/blocks$/, (r, e, c, p) => addBlock(r, e, c, +p[1])],
+    ['DELETE', /^\/meetings\/(\d+)\/blocks$/, (r, e, c, p) => removeBlock(r, e, c, +p[1])],
     ['PUT', /^\/meetings\/(\d+)\/absences\/(\d+)$/, (r, e, c, p) => updateAbsence(r, e, c, +p[1], +p[2])],
 
     ['GET', /^\/phone-settings$/, (r, e, c) => getPhoneSettings(e, c)],

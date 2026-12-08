@@ -1,41 +1,44 @@
 // ============================================================
 //  yemot.js — הקו הטלפוני להורים (שלוחת API של ימות המשיח)
 //
-//  כתובת השלוחה (api_link) — בלי פרמטרים בקישור; המזהה של המוסד בנתיב:
-//      type=api
-//      api_link=https://smti.uk/asifa/api/yemot/<מזהה מוסד>
-//  חלופות לזיהוי המוסד: api_add_0=tenant=<מזהה>, או מספר החיוג (ApiRealDID / ApiDID) שמוגדר למוסד.
+//  ext.ini:   type=api
+//             api_link=https://smti.uk/asifa/api/yemot/<מזהה מוסד>
+//  (אין פרמטרים בקישור — המזהה בנתיב. חלופה: api_add_0=tenant=<מזהה>, או מספר החיוג שהוגדר למוסד)
 //
-//  ימות שולח את כל מה שנאסף בשיחה בכל בקשה. כל שאלה נשמרת בפרמטר חדש וייחודי:
-//      a{מספר}_{שלב}_{תלמיד}_{אורך}_{נוסף}_{תלמיד-לפי-ת"ז}
-//  (שם פרמטר לא חוזר על עצמו — כך ימות דורש). קוראים רק את האחרון (המספר הגבוה).
-//  ניתוק: ימות שולח hangup=yes — עונים ריק.
+//  מהלך השיחה:
+//    שלום + שם האב ושם המשפחה  ->  בחירת ילד (כשיש יותר מאחד)  ->  המצב של הילד
+//    ("לאלחנן מכיתה אלף עדיין לא נקבעה פגישה אצל המלמד ...")  ->  קביעה / שינוי / ביטול / לא נוכל להגיע
+//    קביעה: אורך הפגישה (אם יש בחירה)  ->  "מיד אחרי הפגישה של האח" או הקשת שעה מועדפת
+//           ->  השעה הפנויה הקרובה  ->  אישור / השעה הבאה / שעה אחרת
+//    סיום: הקראת כל הפגישות וניתוק.
+//  פתיחת ההרשמה: לפי מועד הפתיחה באסיפה; משפחות עם early_min_kids ילדים ומעלה — ממועד הפתיחה המוקדם.
+//  הזמן הפתוח בכל כיתה נקבע לפי הביקוש (bookings.js -> windowEnd).
 //
-//  שלבים:  id  הקשת ת"ז (מספר לא מוכר)       sv  לשמור את המספר? 1/2
-//          mm  תפריט ראשי                       ch  בחירת ילד (x = פעולה: 1 תור, 3 לא נגיע, 4 ביטול)
-//          du  בחירת אורך פגישה                 of  הצעת שעה (x = השעה בדקות)
-//          tm  הקשת שעה מבוקשת                  nx  אחרי קביעה
-//          ab  אישור "לא נוכל להגיע"            cx  אישור ביטול           ad  הוספת ילד לפי ת"ז
+//  פרוטוקול ימות: כל שאלה (read) נשמרת בפרמטר חדש וייחודי — a{מספר}_{שלב}_{ילד}_{אורך}_{נוסף}_{ילד-לפי-ת"ז};
+//  ימות שולח בכל בקשה את כל מה שנאסף, וקוראים רק את האחרון. read לא משורשר לפעולות אחרות.
+//  טקסט (t-) בלי נקודה ומקף. ניתוק: hangup=yes — עונים ריק.
+//
+//  שלבים:  id ת"ז · sv שמירת מספר · ks בחירת ילד · kc מסך ילד · du אורך · aj מיד אחרי האח
+//          tm הקשת שעה · of הצעת שעה · ab אישור "לא נוכל להגיע" · cx אישור ביטול
 // ============================================================
 import { getLocalTime } from './time.js';
 import { tables, ensureTenantSchema } from './tenant_schema.js';
 import { phoneSettings, normalizeDid } from './phone.js';
 import { normalizePhone } from './students.js';
-import { classSetup, setupFromRow, availableStarts, preferredOrder, book, cancelBooking, markAbsent } from './bookings.js';
+import { classSetup, setupFromRow, availableStarts, book, cancelBooking, markAbsent, windowEnd } from './bookings.js';
 
 const text = body => new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 const TIMEOUT = 10;
 
-// טקסט להקראה (t-): בלי נקודה, מקף ותווים שיש להם משמעות בתחביר
-const clean = s => String(s || '').replace(/[.,\-=&"'`:;()\[\]{}\n\r_׳״|]/g, ' ').replace(/\s+/g, ' ').trim();
-// parts: מחרוזות (t-) או { raw: 'dateH-13/12/2026' }
+// ---------- תשובות לימות ----------
+const clean = s => String(s || '').replace(/[.\-=&"'`:;()\[\]{}\n\r_׳״|]/g, ' ').replace(/\s+/g, ' ').trim();
 const prompt = parts => parts.flat().filter(Boolean)
     .map(p => (typeof p === 'object' ? p.raw : (clean(p) ? `t-${clean(p)}` : ''))).filter(Boolean).join('.');
 
-function ask(n, stage, c, parts, { max = 1, allowed = '' } = {}) {
+// שדות read להקשה: שם, ערך קיים, מקס, מינ, זמן המתנה, השמעה, חסימת *, חסימת 0, החלפה, מקשים מותרים, חזרות, ריק, ערך ריק, מקלדת, אישור
+function ask(n, stage, c, parts, { max = 1, min = '', allowed = '', play = 'NO', confirm = false } = {}) {
     const name = `a${n}_${stage}_${c.s || 0}_${c.d || 0}_${c.x || 0}_${c.u || 0}`;
-    // שדות read: שם, ערך קיים, מקס ספרות, מינ, זמן המתנה, השמעה, חסימת *, חסימת 0, החלפה, מקשים מותרים, ניסיונות, פעולת ריק, ערך ריק, מקלדת, אישור
-    return text(`read=${prompt(parts)}=${name},,${max || ''},,${TIMEOUT},NO,,,,${allowed},,,,,no`);
+    return text(`read=${prompt(parts)}=${name},,${max || ''},${min},${TIMEOUT},${play},yes,,,${allowed},2,,,,${confirm ? '' : 'no'}`);
 }
 const bye = (...parts) => text(`id_list_message=${prompt(parts)}&go_to_folder=hangup`);
 
@@ -54,7 +57,7 @@ const UNITS = ['', 'אחת', 'שתיים', 'שלוש', 'ארבע', 'חמש', 'ש
 const TEENS = ['עשר', 'אחת עשרה', 'שתים עשרה', 'שלוש עשרה', 'ארבע עשרה', 'חמש עשרה', 'שש עשרה', 'שבע עשרה', 'שמונה עשרה', 'תשע עשרה'];
 const TENS = ['', '', 'עשרים', 'שלושים', 'ארבעים', 'חמישים'];
 const minWords = n => (n < 10 ? UNITS[n] : n < 20 ? TEENS[n - 10] : (n % 10 ? `${TENS[Math.floor(n / 10)]} ו${UNITS[n % 10]}` : TENS[n / 10]));
-export function speakTime(min) {
+function speakTime(min) {
     const h = Math.floor(min / 60) % 12, m = min % 60, hour = HOURS[h];
     if (m === 0) return hour;
     if (m === 15) return `${hour} ורבע`;
@@ -69,6 +72,14 @@ function dateParts(dateStr) {
     const [y, mo, d] = dateStr.split('-');
     return [`ביום ${DAYS[new Date(`${dateStr}T12:00:00Z`).getUTCDay()]}`, { raw: `dateH-${d}/${mo}/${y}` }];
 }
+// "YYYY-MM-DD HH:MM" -> ["ביום שני", dateH, "בשעה שמונה"]
+const dateTimeParts = s => [...dateParts(s.slice(0, 10)), `בשעה ${speakTime(+s.slice(11, 13) * 60 + +s.slice(14, 16))}`];
+
+// "כיתה ד׳" -> "כיתה דלת"
+const LETTERS = { 'א': 'אלף', 'ב': 'בית', 'ג': 'גימל', 'ד': 'דלת', 'ה': 'הא', 'ו': 'וו', 'ז': 'זין', 'ח': 'חית', 'ט': 'טית', 'י': 'יוד', 'יא': 'יוד אלף', 'יב': 'יוד בית', 'יג': 'יוד גימל', 'יד': 'יוד דלת' };
+const spokenClass = name => String(name || '').replace(/(^|\s)([א-ת]{1,2})(?:['׳"״])?(?=\s|$)/g, (m, sp, l) => (LETTERS[l] ? `${sp}${LETTERS[l]}` : m));
+const kidLabel = k => `${k.first_name}${k.class_name ? ` מ${spokenClass(k.class_name)}` : ''}`;
+const teacherOf = k => (k.teacher_name ? `אצל המלמד ${k.teacher_name}` : '');
 
 // ---------- נתונים ----------
 async function findTenant(env, url, pathId) {
@@ -82,27 +93,11 @@ async function findTenant(env, url, pathId) {
     return t;
 }
 
-async function activeMeeting(env, t) {
-    const m = await env.DB.prepare(`SELECT * FROM ${t.meetings} WHERE phone_status != 'closed' ORDER BY id DESC LIMIT 1`).first();
-    if (!m) return null;
-    const now = getLocalTime().slice(0, 16);
-    m.open = m.phone_status === 'open' && !(m.booking_closes_at && m.booking_closes_at <= now);
-    return m;
-}
-
-async function log(env, c, action, studentId = null, details = null) {
-    try {
-        await env.DB.prepare(`INSERT INTO ${c.t.calls} (phone, call_id, action, student_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
-            .bind(c.phone || null, c.callId, action, studentId, details, getLocalTime()).run();
-    } catch (e) { /* היומן לא מפיל שיחה */ }
-}
-
-// ילדי המשפחה שמשתתפים באסיפה, כל אחד עם הגדרות הכיתה, הפגישה וההודעה שלו —
-// בשאילתה אחת (במקום שלוש לכל ילד), ונשמר לשאר הבקשה. אחרי כל שינוי: c.fam = null
+// ילדי המשפחה שמשתתפים באסיפה, עם הכיתה, הפגישה וההודעה — בשאילתה אחת, נשמר לשאר הבקשה (c.fam = null אחרי שינוי)
 async function loadFamily(env, c, extraId) {
     if (c.fam && c.fam.key === (extraId || 0)) return c.fam.kids;
-    const t = c.t, m = c.meeting.id;
     if (!c.phone && !extraId) return [];
+    const t = c.t;
     const { results } = await env.DB.prepare(`SELECT s.*, cl.name class_name, cl.teacher_name, cl.sort_order,
             mc.start_time, mc.end_time, mc.durations mc_durations,
             b.id b_id, b.start_min b_start, b.duration b_duration, a.id a_id
@@ -112,106 +107,118 @@ async function loadFamily(env, c, extraId) {
         LEFT JOIN ${t.bookings} b ON b.meeting_id = ?1 AND b.student_id = s.id
         LEFT JOIN ${t.absences} a ON a.meeting_id = ?1 AND a.student_id = s.id
         WHERE s.id IN (SELECT student_id FROM ${t.phones} WHERE phone = ?2) OR s.id = ?3
-        ORDER BY cl.sort_order, cl.name, s.first_name`).bind(m, c.phone || '-', extraId || 0).all();
-    const kids = results.map(r => ({
-        ...r,
-        setup: setupFromRow(r),
-        booking: r.b_id ? { id: r.b_id, start_min: r.b_start, duration: r.b_duration } : null,
-        absent: !!r.a_id
-    }));
+        ORDER BY cl.sort_order, cl.name, s.first_name`).bind(c.meeting.id, c.phone || '-', extraId || 0).all();
+    const kids = results.map(r => ({ ...r, setup: setupFromRow(r), booking: r.b_id ? { id: r.b_id, start_min: r.b_start, duration: r.b_duration } : null, absent: !!r.a_id }));
     c.fam = { key: extraId || 0, kids };
     return kids;
 }
 
-// תורים של שאר הילדים במשפחה (בלי שאילתה — מתוך מה שכבר נטען)
 const siblingsBusy = (kids, kidId) => kids.filter(k => k.id !== kidId && k.booking).map(k => [k.booking.start_min, k.booking.start_min + k.booking.duration]);
 
-// "כיתה ד׳" -> "כיתה דלת" (אות בודדת עם גרש נקראת כשם האות)
-const LETTERS = { 'א': 'אלף', 'ב': 'בית', 'ג': 'גימל', 'ד': 'דלת', 'ה': 'הא', 'ו': 'וו', 'ז': 'זין', 'ח': 'חית', 'ט': 'טית', 'י': 'יוד', 'יא': 'יוד אלף', 'יב': 'יוד בית', 'יג': 'יוד גימל', 'יד': 'יוד דלת' };
-const spokenClass = name => String(name || '').replace(/(^|\s)([א-ת]{1,2})(?:['׳"״])?(?=\s|$)/g, (m, sp, l) => (LETTERS[l] ? `${sp}${LETTERS[l]}` : m));
-const teacherOf = k => (k.teacher_name ? `אצל המלמד ${k.teacher_name}` : '');
-const kidLabel = k => `${k.first_name}${k.class_name ? ` מ${spokenClass(k.class_name)}` : ''}`;
+// מצב ההרשמה עבור המשפחה: open / notyet (opens) / locked / closed
+function regState(meeting, kidsCount) {
+    if (meeting.phone_status === 'closed') return { state: 'closed' };
+    const now = getLocalTime().slice(0, 16);
+    if (meeting.phone_status === 'locked' || (meeting.booking_closes_at && meeting.booking_closes_at <= now)) return { state: 'locked' };
+    let opens = meeting.open_at || null;
+    if (meeting.early_open_at && kidsCount >= (meeting.early_min_kids || 2) && (!opens || meeting.early_open_at < opens)) opens = meeting.early_open_at;
+    if (opens && now < opens) return { state: 'notyet', opens };
+    return { state: 'open' };
+}
 
-// "שלום יעקב כהן" — לפי שם האב ושם המשפחה של הילד הראשון במשפחה
+async function log(env, c, action, studentId = null, details = null) {
+    try {
+        await env.DB.prepare(`INSERT INTO ${c.t.calls} (phone, call_id, action, student_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+            .bind(c.phone || null, c.callId, action, studentId, details, getLocalTime()).run();
+    } catch (e) { /* היומן לא מפיל שיחה */ }
+}
+
 function greeting(kids) {
     const k = kids.find(x => x.father_name) || kids[0];
     if (!k) return '';
     return k.father_name ? `שלום ${k.father_name} ${k.last_name || ''}` : `שלום למשפחת ${k.last_name || ''}`;
 }
 
-function summary(c, kids) {
-    const date = dateParts(c.meeting.meeting_date);
-    return kids.flatMap(k => {
-        if (k.booking) return [`ל${kidLabel(k)} נקבעה פגישה ${teacherOf(k)}`, ...date, `בשעה ${speakTime(k.booking.start_min)}`, `למשך ${speakMinutes(k.booking.duration)}`];
-        if (k.absent) return [`לגבי ${kidLabel(k)} עדכנתם שלא תוכלו להגיע והמלמד ייצור עמכם קשר`];
-        return [`ל${kidLabel(k)} עדיין לא נקבעה פגישה ${teacherOf(k)}`];
-    });
+function kidStatus(c, k) {
+    if (k.booking) return [`ל${kidLabel(k)} נקבעה פגישה ${teacherOf(k)}`, ...dateParts(c.meeting.meeting_date), `בשעה ${speakTime(k.booking.start_min)}`, `למשך ${speakMinutes(k.booking.duration)}`];
+    if (k.absent) return [`לגבי ${kidLabel(k)} עדכנתם שלא תוכלו להגיע, המלמד ייצור עמכם קשר`];
+    return [`ל${kidLabel(k)} עדיין לא נקבעה פגישה ${teacherOf(k)}`];
 }
 
-function mainMenu(n, c, kids, { withSummary = false, prefix = [] } = {}) {
-    const head = [...prefix, ...(withSummary ? summary(c, kids) : [])];
-    const s = c.settings;
-    if (!c.meeting.open) {
-        const opts = ['לשמיעת הפגישות הקישו 2'], allowed = ['2'];
-        if (s.allow_absence) { opts.push('להודעה שלא תוכלו להגיע והמלמד ייצור עמכם קשר הקישו 3'); allowed.push('3'); }
-        opts.push('לסיום הקישו 9'); allowed.push('9');
-        return ask(n, 'mm', { u: c.u }, [...head, s.locked_text, s.locked_note, ...opts], { allowed: allowed.join('') });
-    }
-    const opts = ['לקביעת פגישה או לשינוי הקישו 1', 'לשמיעת הפגישות שנקבעו הקישו 2'], allowed = ['1', '2'];
-    if (s.allow_absence) { opts.push('להודעה שלא תוכלו להגיע והמלמד ייצור עמכם קשר הקישו 3'); allowed.push('3'); }
-    if (s.allow_cancel && kids.some(k => k.booking)) { opts.push('לביטול פגישה הקישו 4'); allowed.push('4'); }
-    if (s.allow_id_login) { opts.push('להוספת ילד נוסף לפי מספר תעודת זהות הקישו 5'); allowed.push('5'); }
-    opts.push('לסיום הקישו 9'); allowed.push('9');
-    return ask(n, 'mm', { u: c.u }, [...head, ...opts], { allowed: allowed.join('') });
+const finish = (c, kids) => bye(kids.flatMap(k => kidStatus(c, k)), 'תודה ולהתראות');
+
+// ---------- מסכים ----------
+function kidsMenu(n, c, kids, prefix = []) {
+    if (kids.length === 1) return kidScreen(n, c, kids, kids[0], prefix);
+    return ask(n, 'ks', { u: c.u }, [...prefix, ...kids.map((k, i) => `לבחירת ${kidLabel(k)} הקישו ${i + 1}`), 'לשמיעת כל הפגישות ולסיום השיחה הקישו 9'],
+        { allowed: kids.map((_, i) => i + 1).join('') + '9' });
 }
 
-function chooseChild(n, c, kids, action, intro) {
-    return ask(n, 'ch', { u: c.u, x: action }, [intro, ...kids.map((k, i) => `ל${kidLabel(k)} הקישו ${i + 1}`), 'לחזרה הקישו 0'],
-        { allowed: '0' + kids.map((_, i) => i + 1).join('') });
+// הפעולות האפשריות לילד, לפי מצב ההרשמה וההגדרות
+function kidActions(c, k) {
+    const s = c.settings, open = c.reg.state === 'open', acts = [];
+    if (open && !k.booking) acts.push(['book', k.absent ? 'לקביעת פגישה בכל זאת הקישו' : 'לקביעת פגישה הקישו']);
+    if (open && k.booking) acts.push(['book', 'לשינוי שעת הפגישה הקישו']);
+    if (open && k.booking && s.allow_cancel) acts.push(['cancel', 'לביטול הפגישה הקישו']);
+    if (!k.absent && s.allow_absence) acts.push(['absent', 'אם לא תוכלו להגיע לאסיפה והמלמד ייצור עמכם קשר הקישו']);
+    return acts.map(([act, label], i) => ({ key: String(i + 1), act, label: `${label} ${i + 1}` }));
 }
 
-function startBooking(env, n, c, kid, prefix = []) {
-    const pre = [...prefix];
-    if (kid.booking) pre.push(`ל${kid.first_name} כבר נקבעה פגישה בשעה ${speakTime(kid.booking.start_min)} פגישה חדשה תחליף אותה`);
-    const durs = kid.setup.durations;
+function kidScreen(n, c, kids, k, prefix = []) {
+    const acts = kidActions(c, k);
+    const parts = [...prefix, ...kidStatus(c, k)];
+    if (c.reg.state === 'locked') parts.push(c.settings.locked_text, c.settings.locked_note);
+    parts.push(...acts.map(a => a.label));
+    let allowed = acts.map(a => a.key).join('');
+    if (kids.length > 1) { parts.push('לחזרה לבחירת ילד הקישו 0'); allowed += '0'; }
+    parts.push('לסיום הקישו 9');
+    allowed += '9';
+    return ask(n, 'kc', { u: c.u, s: k.id }, parts, { allowed });
+}
+
+async function startBooking(env, n, c, kids, k, prefix = []) {
+    const durs = k.setup.durations;
     if (durs.length > 1) {
-        return ask(n, 'du', { u: c.u, s: kid.id }, [...pre, `לקביעת פגישה ל${kid.first_name}`,
-            ...durs.map((d, i) => `לפגישה של ${speakMinutes(d)} הקישו ${i + 1}`), 'לחזרה הקישו 0'], { allowed: '0' + durs.map((_, i) => i + 1).join('') });
+        return ask(n, 'du', { u: c.u, s: k.id }, [...prefix, `לקביעת פגישה ל${k.first_name}`, ...durs.map((d, i) => `לפגישה של ${speakMinutes(d)} הקישו ${i + 1}`), 'לחזרה הקישו 0'],
+            { allowed: '0' + durs.map((_, i) => i + 1).join('') });
     }
-    return offer(env, n, c, kid, durs[0], null, pre);
+    return timeChoice(env, n, c, kids, k, durs[0], prefix);
 }
 
-// after = null: ההצעה המומלצת; אחרת השעה הפנויה הבאה אחרי after (from: כולל after)
-async function offer(env, n, c, kid, duration, after, prefix = [], { from = false } = {}) {
-    const kids = await loadFamily(env, c, c.u);
-    const busy = siblingsBusy(kids, kid.id);
-    const starts = await availableStarts(env, c.tenant.id, c.meeting.id, kid.setup, duration, kid.id, busy, kid.booking);
-    if (!starts.length) {
-        const other = kid.setup.durations.length > 1 ? ' נסו אורך פגישה אחר' : ' אפשר לעדכן שלא תוכלו להגיע והמלמד ייצור עמכם קשר';
-        return mainMenu(n, c, kids, { prefix: [...prefix, `אין יותר שעות פנויות ${teacherOf(kid)} לפגישה של ${speakMinutes(duration)}${other}`] });
-    }
-    let pick, pre = [...prefix];
-    if (after === null) pick = preferredOrder(starts, busy, duration)[0];
-    else {
-        pick = starts.find(s => (from ? s >= after : s > after));
-        if (pick === undefined) { pick = starts[0]; pre.push(from ? 'אין שעה פנויה בשעה שביקשתם או אחריה' : 'אין שעות פנויות נוספות חוזרים לשעה הפנויה הראשונה'); }
-        else if (from && pick !== after) pre.push('השעה שביקשתם תפוסה');
-    }
-    return ask(n, 'of', { u: c.u, s: kid.id, d: duration, x: pick }, [...pre,
-        `השעה הפנויה ${after === null ? 'המומלצת ' : ''}ל${kidLabel(kid)} ${teacherOf(kid)}`, ...dateParts(c.meeting.meeting_date), `בשעה ${speakTime(pick)}`,
-        'לאישור הקישו 1', 'לשעה פנויה אחרת הקישו 2', 'להקשת שעה מבוקשת הקישו 3', 'לחזרה לתפריט הקישו 0'], { allowed: '1230' });
+async function freeStarts(env, c, kids, k, duration) {
+    const limit = await windowEnd(env, c.tenant.id, c.meeting, k.setup);
+    const starts = await availableStarts(env, c.tenant.id, c.meeting.id, k.setup, duration, k.id, siblingsBusy(kids, k.id), k.booking, limit);
+    return { starts, limit };
 }
 
-function afterBooking(n, c, kids, prefix) {
-    const pending = kids.filter(k => !k.booking && !k.absent);
-    const parts = [...prefix];
-    let allowed = '29';
-    if (pending.length) { parts.push('לקביעת פגישה לילד נוסף הקישו 1'); allowed = '129'; }
-    parts.push('לתפריט הראשי הקישו 2', 'לסיום ושמיעת כל הפגישות הקישו 9');
-    return ask(n, 'nx', { u: c.u }, parts, { allowed });
+// אם לאח כבר יש פגישה — מציעים קודם את השעה שמיד אחריה (או לפניה). אחרת — הקשת שעה מועדפת
+async function timeChoice(env, n, c, kids, k, duration, prefix = []) {
+    const { starts, limit } = await freeStarts(env, c, kids, k, duration);
+    if (!starts.length) return kidScreen(n, c, kids, k, [...prefix, `אין כרגע שעות פנויות ${teacherOf(k)}${k.setup.durations.length > 1 ? ' לפגישה באורך הזה' : ''}`]);
+    for (const sib of kids.filter(x => x.id !== k.id && x.booking)) {
+        const after = sib.booking.start_min + sib.booking.duration, before = sib.booking.start_min - duration;
+        const pick = starts.includes(after) ? after : starts.includes(before) ? before : null;
+        if (pick !== null) {
+            return ask(n, 'aj', { u: c.u, s: k.id, d: duration, x: pick }, [...prefix,
+                `לפגישה ל${k.first_name} ${pick === after ? 'מיד אחרי' : 'מיד לפני'} הפגישה של ${sib.first_name}, בשעה ${speakTime(pick)}, הקישו 1`,
+                'להקשת שעה מועדפת אחרת הקישו 2', 'לחזרה הקישו 0'], { allowed: '120' });
+        }
+    }
+    return askTime(n, c, k, duration, limit, prefix);
 }
 
-const finish = (c, kids) => bye(summary(c, kids), 'תודה ולהתראות');
+function askTime(n, c, k, duration, limit, prefix = []) {
+    return ask(n, 'tm', { u: c.u, s: k.id, d: duration }, [...prefix,
+        `הפגישות ${teacherOf(k)} מתקיימות משעה ${speakTime(k.setup.start)} עד שעה ${speakTime(limit)}`,
+        'הקישו את השעה המועדפת עליכם בארבע ספרות', 'לדוגמה לשבע וחצי בערב הקישו אחת תשע שלוש אפס'],
+        { max: 4, min: 4, play: 'Time', confirm: true });
+}
+
+function offer(n, c, k, duration, start, prefix = []) {
+    return ask(n, 'of', { u: c.u, s: k.id, d: duration, x: start }, [...prefix,
+        `ל${k.first_name} ${teacherOf(k)}`, ...dateParts(c.meeting.meeting_date), `בשעה ${speakTime(start)}`, `למשך ${speakMinutes(duration)}`,
+        'לאישור הפגישה הקישו 1', 'לשעה הפנויה הבאה הקישו 2', 'להקשת שעה אחרת הקישו 3', 'לחזרה הקישו 0'], { allowed: '1230' });
+}
 
 async function studentByIdNumber(env, t, idNumber) {
     const v = String(idNumber || '').replace(/\D/g, '').replace(/^0+/, '');
@@ -220,17 +227,15 @@ async function studentByIdNumber(env, t, idNumber) {
 }
 
 async function linkPhone(env, t, studentId, phone) {
-    // (המשפחה תיטען מחדש — c.fam מתאפס במקום הקריאה)
     const exists = await env.DB.prepare(`SELECT id FROM ${t.phones} WHERE student_id = ? AND phone = ?`).bind(studentId, phone).first();
     if (!exists) await env.DB.prepare(`INSERT INTO ${t.phones} (student_id, phone, label, sort_order) VALUES (?, ?, 'נשמר בטלפון', 99)`).bind(studentId, phone).run();
 }
 
-function confirmAbsence(n, c, kid) {
-    return ask(n, 'ab', { u: c.u, s: kid.id }, [kid.booking ? `שימו לב הפגישה של ${kid.first_name} תבוטל` : '',
-        `לאישור שלא תוכלו להגיע לגבי ${kid.first_name} והמלמד ייצור עמכם קשר הקישו 1`, 'לחזרה הקישו 0'], { allowed: '10' });
-}
-function confirmCancel(n, c, kid) {
-    return ask(n, 'cx', { u: c.u, s: kid.id }, [`לביטול הפגישה של ${kid.first_name} בשעה ${speakTime(kid.booking.start_min)} הקישו 1`, 'לחזרה הקישו 0'], { allowed: '10' });
+// אחרי פעולה: חוזרים לבחירת ילד (או למסך הילד כשיש רק אחד)
+async function backToKids(env, n, c, prefix) {
+    c.fam = null;
+    const kids = await loadFamily(env, c, c.u);
+    return kidsMenu(n, c, kids, prefix);
 }
 
 // ---------- השיחה ----------
@@ -243,11 +248,10 @@ export async function handleYemot(url, env, pathId) {
     const settings = phoneSettings(tenant);
     const t = tables(tenant.id);
     const phone = normalizePhone(url.searchParams.get('ApiPhone'));
-    const c = { tenant, t, settings, phone: /^0\d{8,9}$/.test(phone) ? phone : '', callId: url.searchParams.get('ApiCallId') || null, meeting: null, u: 0 };
-    const fillName = s => String(s || '').replace(/\{מוסד\}/g, tenant.name);
-
+    const c = { tenant, t, settings, phone: /^0\d{8,9}$/.test(phone) ? phone : '', callId: url.searchParams.get('ApiCallId') || null, meeting: null, u: 0, fam: null };
     if (!settings.enabled) return bye(settings.closed_text);
-    c.meeting = await activeMeeting(env, t);
+
+    c.meeting = await env.DB.prepare(`SELECT * FROM ${t.meetings} WHERE phone_status != 'closed' ORDER BY id DESC LIMIT 1`).first();
     const step = lastStep(url);
     const n = step ? step.n + 1 : 1;
     if (!c.meeting) {
@@ -257,166 +261,146 @@ export async function handleYemot(url, env, pathId) {
     c.u = step ? step.u : 0;
     const v = step ? step.value : '';
 
-    // ---------- כניסה ----------
+    // ---------- תחילת השיחה ----------
     if (!step) {
         await log(env, c, 'call');
+        const welcome = settings.welcome_text.replace(/\{מוסד\}/g, tenant.name);
         const kids = await loadFamily(env, c, 0);
-        const welcome = fillName(settings.welcome_text);
         if (!kids.length) {
             if (!settings.allow_id_login) return bye(welcome, settings.unknown_text, 'נא לפנות למזכירות המוסד');
-            return ask(n, 'id', {}, [welcome, c.phone ? settings.unknown_text : '', 'נא הקישו את מספר תעודת הזהות של התלמיד ובסיומו סולמית'], { max: 0 });
+            return ask(n, 'id', {}, [welcome, c.phone ? settings.unknown_text : '', 'נא הקישו את מספר תעודת הזהות של התלמיד ובסיומו סולמית'], { max: 9, min: 5 });
         }
-        return mainMenu(n, c, kids, { withSummary: true, prefix: [welcome, greeting(kids)] });
+        return enter(env, n, c, kids, [welcome, greeting(kids)]);
     }
 
+    const kids = await loadFamily(env, c, c.u);
+    c.reg = regState(c.meeting, kids.length);
+    const kid = kids.find(k => k.id === step.s);
+
     switch (step.stage) {
-        case 'id':
-        case 'ad': {
+        case 'id': {
             const s = await studentByIdNumber(env, t, v);
             const setup = s && s.class_id ? await classSetup(env, tenant.id, c.meeting.id, s.class_id) : null;
             if (!s) {
                 await log(env, c, 'bad_id', null, v);
                 if (step.x >= 2) return bye('מספר תעודת הזהות לא נמצא', 'נא לפנות למזכירות המוסד', 'להתראות');
-                return ask(n, step.stage, { u: c.u, x: step.x + 1 }, ['מספר תעודת הזהות לא נמצא', 'נא הקישו שוב את מספר תעודת הזהות ובסיומו סולמית'], { max: 0 });
+                return ask(n, 'id', { x: step.x + 1 }, ['מספר תעודת הזהות לא נמצא', 'נא הקישו שוב את מספר תעודת הזהות ובסיומו סולמית'], { max: 9, min: 5 });
             }
             if (!setup) return bye(`הכיתה של ${s.first_name} אינה משתתפת באסיפה הנוכחית`, 'להתראות');
             if (c.phone && settings.allow_save_phone) {
-                if (step.stage === 'ad') {
-                    await linkPhone(env, t, s.id, c.phone);
-                    c.fam = null;
-                    await log(env, c, 'link_phone', s.id);
-                    c.u = 0;
-                    return mainMenu(n, c, await loadFamily(env, c, 0), { withSummary: true, prefix: [`${s.first_name} נוסף בהצלחה`] });
-                }
                 return ask(n, 'sv', { u: s.id }, [`זוהה התלמיד ${s.first_name} ${s.last_name}`, 'לשמירת מספר הטלפון שלכם כדי שתזוהו אוטומטית בפעם הבאה הקישו 1', 'להמשך בלי לשמור הקישו 2'], { allowed: '12' });
             }
             c.u = s.id;
-            const fam = await loadFamily(env, c, s.id);
-            return mainMenu(n, c, fam, { withSummary: true, prefix: [`זוהה התלמיד ${s.first_name} ${s.last_name}`, greeting(fam)] });
+            c.fam = null;
+            return enter(env, n, c, await loadFamily(env, c, s.id), []);
         }
 
         case 'sv': {
             if (v === '1' && c.phone) {
                 await linkPhone(env, t, step.u, c.phone);
-                c.fam = null;
                 await log(env, c, 'link_phone', step.u);
                 c.u = 0;
+                c.fam = null;
                 const fam = await loadFamily(env, c, 0);
-                return mainMenu(n, c, fam, { withSummary: true, prefix: ['המספר נשמר', greeting(fam)] });
+                return enter(env, n, c, fam, ['המספר נשמר', greeting(fam)]);
             }
-            const fam = await loadFamily(env, c, c.u);
-            return mainMenu(n, c, fam, { withSummary: true, prefix: [greeting(fam)] });
+            return enter(env, n, c, kids, [greeting(kids)]);
         }
 
-        case 'mm': {
-            const kids = await loadFamily(env, c, c.u);
-            if (!kids.length) return bye('לא נמצאו ילדים המשתתפים באסיפה', 'להתראות');
+        case 'ks': {
             if (v === '9') return finish(c, kids);
-            if (v === '2') return mainMenu(n, c, kids, { withSummary: true });
-            if (v === '1' && c.meeting.open) {
-                if (kids.length === 1) return startBooking(env, n, c, kids[0]);
-                return chooseChild(n, c, kids, 1, 'לאיזה ילד לקבוע פגישה');
-            }
-            if (v === '3' && settings.allow_absence) {
-                const list = kids.filter(k => !k.absent);
-                if (!list.length) return mainMenu(n, c, kids, { prefix: ['כבר עדכנתם לגבי כל הילדים'] });
-                if (list.length === 1) return confirmAbsence(n, c, list[0]);
-                return chooseChild(n, c, list, 3, 'לגבי איזה ילד לעדכן שלא תוכלו להגיע');
-            }
-            if (v === '4' && c.meeting.open && settings.allow_cancel) {
-                const list = kids.filter(k => k.booking);
-                if (!list.length) return mainMenu(n, c, kids, { prefix: ['אין פגישות לביטול'] });
-                if (list.length === 1) return confirmCancel(n, c, list[0]);
-                return chooseChild(n, c, list, 4, 'איזו פגישה לבטל');
-            }
-            if (v === '5' && c.meeting.open && settings.allow_id_login) return ask(n, 'ad', { u: c.u }, ['נא הקישו את מספר תעודת הזהות של הילד ובסיומו סולמית'], { max: 0 });
-            return mainMenu(n, c, kids, { prefix: ['בחירה לא תקינה'] });
+            const k = kids[(parseInt(v, 10) || 0) - 1];
+            if (!k) return kidsMenu(n, c, kids, ['בחירה לא תקינה']);
+            return kidScreen(n, c, kids, k);
         }
 
-        case 'ch': {
-            const kids = await loadFamily(env, c, c.u);
-            const list = step.x === 3 ? kids.filter(k => !k.absent) : step.x === 4 ? kids.filter(k => k.booking) : kids;
-            if (v === '0') return mainMenu(n, c, kids);
-            const kid = list[(parseInt(v, 10) || 0) - 1];
-            if (!kid) return chooseChild(n, c, list, step.x, 'בחירה לא תקינה');
-            if (step.x === 1) return startBooking(env, n, c, kid);
-            if (step.x === 3) return confirmAbsence(n, c, kid);
-            return confirmCancel(n, c, kid);
+        case 'kc': {
+            if (!kid) return kidsMenu(n, c, kids);
+            if (v === '9') return finish(c, kids);
+            if (v === '0') return kidsMenu(n, c, kids);
+            const act = kidActions(c, kid).find(a => a.key === v);
+            if (!act) return kidScreen(n, c, kids, kid, ['בחירה לא תקינה']);
+            if (act.act === 'book') return startBooking(env, n, c, kids, kid);
+            if (act.act === 'cancel') return ask(n, 'cx', { u: c.u, s: kid.id }, [`לאישור ביטול הפגישה של ${kid.first_name} בשעה ${speakTime(kid.booking.start_min)} הקישו 1`, 'לחזרה הקישו 0'], { allowed: '10' });
+            return ask(n, 'ab', { u: c.u, s: kid.id }, [kid.booking ? `שימו לב, הפגישה של ${kid.first_name} תבוטל` : '',
+                `לאישור שלא תוכלו להגיע לגבי ${kid.first_name}, והמלמד ייצור עמכם קשר, הקישו 1`, 'לחזרה הקישו 0'], { allowed: '10' });
         }
 
         case 'du': {
-            const kids = await loadFamily(env, c, c.u);
-            const kid = kids.find(k => k.id === step.s);
-            if (!kid || v === '0') return mainMenu(n, c, kids);
+            if (!kid || v === '0') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
             const d = kid.setup.durations[(parseInt(v, 10) || 0) - 1];
-            if (!d) return startBooking(env, n, c, kid, ['בחירה לא תקינה']);
-            return offer(env, n, c, kid, d, null);
+            if (!d) return startBooking(env, n, c, kids, kid, ['בחירה לא תקינה']);
+            return timeChoice(env, n, c, kids, kid, d);
         }
 
-        case 'of': {
-            const kids = await loadFamily(env, c, c.u);
-            const kid = kids.find(k => k.id === step.s);
-            if (!kid || v === '0') return mainMenu(n, c, kids);
-            const duration = step.d;
-            if (v === '2') return offer(env, n, c, kid, duration, step.x);
-            if (v === '3') return ask(n, 'tm', { u: c.u, s: kid.id, d: duration }, ['הקישו את השעה המבוקשת בארבע ספרות', 'לדוגמה לשעה שבע וחצי בערב הקישו אחת תשע שלוש אפס'], { max: 4 });
-            if (v !== '1') return offer(env, n, c, kid, duration, step.x, ['בחירה לא תקינה'], { from: true });
-            if (!c.meeting.open) return mainMenu(n, c, kids, { prefix: [settings.locked_text] });
-            const busy = siblingsBusy(kids, kid.id);
-            try {
-                await book(env, tenant.id, { meetingId: c.meeting.id, setup: kid.setup, studentId: kid.id, start: step.x, duration, source: 'phone', phone: c.phone || null, busy });
-            } catch (e) {
-                if (e.code === 'slot_taken') return offer(env, n, c, kid, duration, step.x, ['השעה נתפסה הרגע'], { from: true });
-                throw e;
-            }
-            c.fam = null;
-            await log(env, c, 'book', kid.id, `${Math.floor(step.x / 60)}:${String(step.x % 60).padStart(2, '0')} · ${duration} דק׳`);
-            const fresh = await loadFamily(env, c, c.u);
-            return afterBooking(n, c, fresh, ['הפגישה נקבעה בהצלחה', `ל${kidLabel(kid)} ${teacherOf(kid)}`, ...dateParts(c.meeting.meeting_date), `בשעה ${speakTime(step.x)}`]);
+        case 'aj': {
+            if (!kid || v === '0') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
+            if (v === '1') return confirmBooking(env, n, c, kids, kid, step.d, step.x);
+            const { limit } = await freeStarts(env, c, kids, kid, step.d);
+            return askTime(n, c, kid, step.d, limit);
         }
 
         case 'tm': {
-            const kids = await loadFamily(env, c, c.u);
-            const kid = kids.find(k => k.id === step.s);
-            if (!kid) return mainMenu(n, c, kids);
-            const m = /^(\d{1,2})(\d{2})$/.exec(v);
-            let tm = m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null;
-            if (tm === null) return ask(n, 'tm', { u: c.u, s: kid.id, d: step.d }, ['השעה שהוקשה אינה תקינה', 'הקישו את השעה המבוקשת בארבע ספרות'], { max: 4 });
-            if (tm < kid.setup.start && tm + 720 <= kid.setup.end) tm += 720;   // 730 -> 19:30
-            tm = kid.setup.start + Math.ceil(Math.max(0, tm - kid.setup.start) / kid.setup.step) * kid.setup.step;
-            return offer(env, n, c, kid, step.d, tm, [], { from: true });
+            if (!kid) return kidsMenu(n, c, kids);
+            const m = /^(\d{2})(\d{2})$/.exec(v);
+            let pref = m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null;
+            const { starts, limit } = await freeStarts(env, c, kids, kid, step.d);
+            if (pref === null) return askTime(n, c, kid, step.d, limit, ['השעה שהוקשה אינה תקינה']);
+            if (!starts.length) return kidScreen(n, c, kids, kid, [`אין כרגע שעות פנויות ${teacherOf(kid)}`]);
+            if (pref < kid.setup.start && pref + 720 < kid.setup.end) pref += 720;   // 0730 -> 19:30
+            const exact = starts.includes(pref);
+            const pick = exact ? pref : (starts.find(s => s >= pref) ?? starts[starts.length - 1]);
+            return offer(n, c, kid, step.d, pick, [exact ? 'השעה שביקשתם פנויה' : 'השעה שביקשתם תפוסה, השעה הפנויה הקרובה היא']);
         }
 
-        case 'nx': {
-            const kids = await loadFamily(env, c, c.u);
-            if (v === '9') return finish(c, kids);
-            if (v === '1') {
-                const pending = kids.filter(k => !k.booking && !k.absent);
-                if (pending.length === 1) return startBooking(env, n, c, pending[0]);
-                if (pending.length > 1) return chooseChild(n, c, pending, 1, 'לאיזה ילד לקבוע פגישה');
-            }
-            return mainMenu(n, c, kids);
+        case 'of': {
+            if (!kid || v === '0') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
+            if (v === '1') return confirmBooking(env, n, c, kids, kid, step.d, step.x);
+            const { starts, limit } = await freeStarts(env, c, kids, kid, step.d);
+            if (v === '3') return askTime(n, c, kid, step.d, limit);
+            if (!starts.length) return kidScreen(n, c, kids, kid, [`אין כרגע שעות פנויות ${teacherOf(kid)}`]);
+            const next = starts.find(s => s > step.x);
+            return offer(n, c, kid, step.d, next ?? starts[0], next === undefined ? ['אין שעות פנויות מאוחרות יותר, חוזרים לשעה הפנויה הראשונה'] : ['השעה הפנויה הבאה']);
         }
 
         case 'ab': {
-            const kids = await loadFamily(env, c, c.u);
-            const kid = kids.find(k => k.id === step.s);
-            if (!kid || v !== '1') return mainMenu(n, c, kids);
+            if (!kid || v !== '1') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
             await markAbsent(env, tenant.id, c.meeting.id, kid.id, { phone: c.phone || null, source: 'phone' });
-            c.fam = null;
             await log(env, c, 'absent', kid.id);
-            return mainMenu(n, c, await loadFamily(env, c, c.u), { prefix: ['העדכון נקלט', 'המלמד ייצור עמכם קשר', c.phone ? '' : 'שימו לב המספר שלכם חסוי ולכן המלמד לא יוכל לחזור אליכם נא לפנות למזכירות'] });
+            return backToKids(env, n, c, ['העדכון נקלט, המלמד ייצור עמכם קשר', c.phone ? '' : 'שימו לב, המספר שלכם חסוי ולכן נא לפנות גם למזכירות']);
         }
 
         case 'cx': {
-            const kids = await loadFamily(env, c, c.u);
-            const kid = kids.find(k => k.id === step.s);
-            if (!kid || v !== '1' || !c.meeting.open) return mainMenu(n, c, kids);
+            if (!kid || v !== '1' || c.reg.state !== 'open') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
             await cancelBooking(env, tenant.id, c.meeting.id, kid.id);
-            c.fam = null;
             await log(env, c, 'cancel', kid.id);
-            return mainMenu(n, c, await loadFamily(env, c, c.u), { prefix: [`הפגישה של ${kid.first_name} בוטלה`] });
+            return backToKids(env, n, c, [`הפגישה של ${kid.first_name} בוטלה`]);
         }
     }
-    return mainMenu(n, c, await loadFamily(env, c, c.u));
+    return kidsMenu(n, c, kids);
+}
+
+// כניסה אחרי זיהוי: בודקים אם ההרשמה פתוחה למשפחה, ואז בחירת ילד
+async function enter(env, n, c, kids, prefix) {
+    if (!kids.length) return bye('לא נמצאו ילדים המשתתפים באסיפה', 'להתראות');
+    c.reg = regState(c.meeting, kids.length);
+    if (c.reg.state === 'notyet') {
+        return bye(...prefix, 'ההרשמה לאסיפת ההורים עדיין לא נפתחה', 'ההרשמה עבורכם תיפתח', ...dateTimeParts(c.reg.opens), 'תודה ולהתראות');
+    }
+    return kidsMenu(n, c, kids, prefix);
+}
+
+async function confirmBooking(env, n, c, kids, kid, duration, start) {
+    if (c.reg.state !== 'open') return kidScreen(n, c, kids, kid, ['ההרשמה סגורה כרגע']);
+    const limit = await windowEnd(env, c.tenant.id, c.meeting, kid.setup);
+    try {
+        await book(env, c.tenant.id, { meetingId: c.meeting.id, setup: kid.setup, studentId: kid.id, start, duration, source: 'phone', phone: c.phone || null, busy: siblingsBusy(kids, kid.id), limit });
+    } catch (e) {
+        if (e.code !== 'slot_taken') throw e;
+        const { starts } = await freeStarts(env, c, kids, kid, duration);
+        if (!starts.length) return kidScreen(n, c, kids, kid, ['השעה נתפסה הרגע ואין כרגע שעות פנויות נוספות']);
+        return offer(n, c, kid, duration, starts.find(s => s >= start) ?? starts[0], ['השעה נתפסה הרגע, השעה הפנויה הקרובה היא']);
+    }
+    await log(env, c, 'book', kid.id, `${Math.floor(start / 60)}:${String(start % 60).padStart(2, '0')} · ${duration} דק׳`);
+    return backToKids(env, n, c, ['הפגישה נקבעה בהצלחה', `ל${kid.first_name} ${teacherOf(kid)}`, ...dateParts(c.meeting.meeting_date), `בשעה ${speakTime(start)}`]);
 }
