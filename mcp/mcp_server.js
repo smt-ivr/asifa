@@ -143,7 +143,7 @@ async function handleMessage(env, rule, msg) {
     }
 }
 
-const HEADERS = { ...CORS, 'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id, Mcp-Protocol-Version', 'Access-Control-Expose-Headers': 'Mcp-Session-Id' };
+const HEADERS = { ...CORS, 'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id, Mcp-Protocol-Version', 'Access-Control-Expose-Headers': 'Mcp-Session-Id, WWW-Authenticate' };
 const jsonOut = (body, status = 200, extra = {}) => new Response(JSON.stringify(body), { status, headers: { ...HEADERS, 'Content-Type': 'application/json', ...extra } });
 
 export async function handleMcp(request, env) {
@@ -154,7 +154,7 @@ export async function handleMcp(request, env) {
     try {
         rule = await authenticateMcp(request, env);
     } catch (e) {
-        return jsonOut({ jsonrpc: '2.0', id: null, error: { code: -32001, message: e.message } }, 401, { 'WWW-Authenticate': 'Bearer realm="asifa-mcp"' });
+        return jsonOut({ jsonrpc: '2.0', id: null, error: { code: -32001, message: e.message } }, 401, { 'WWW-Authenticate': `Bearer realm="asifa-mcp", resource_metadata="${new URL(request.url).origin}/asifa/.well-known/oauth-protected-resource/mcp"` });
     }
     let body;
     try { body = await request.json(); } catch (e) { return jsonOut({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); }

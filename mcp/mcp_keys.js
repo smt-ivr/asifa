@@ -25,15 +25,21 @@ export async function listMcpKeys(env, ctx) {
     return { url: await mcpUrl(env), keys: results };
 }
 
+// יצירת מפתח (גם מ-OAuth): מחזיר את המפתח הגלוי — נשמר רק הגיבוב
+export async function newMcpKey(env, ruleId, name, extra = {}) {
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    const key = PREFIX + btoa(String.fromCharCode(...raw)).replace(/[+/=]/g, c => ({ '+': '-', '/': '_', '=': '' }[c]));
+    await env.DB.prepare('INSERT INTO mcp_keys (rule_id, name, key_hash, key_hint, active, created_at, client_id, refresh_hash) VALUES (?, ?, ?, ?, 1, ?, ?, ?)')
+        .bind(ruleId, name, await hashKey(key), key.slice(-4), getLocalTime(), extra.client_id || null, extra.refresh_hash || null).run();
+    return { key };
+}
+
 export async function createMcpKey(request, env, ctx) {
     requireSuper(ctx);
     if (ctx.rule.rule_type !== 'user') throw badRequest('מפתח נוצר רק מכניסה עם שם משתמש (לא מכניסה לפי IP)');
     const body = await readJson(request);
     const name = str(body.name, 60) || 'עוזר AI';
-    const raw = crypto.getRandomValues(new Uint8Array(32));
-    const key = PREFIX + btoa(String.fromCharCode(...raw)).replace(/[+/=]/g, c => ({ '+': '-', '/': '_', '=': '' }[c]));
-    await env.DB.prepare('INSERT INTO mcp_keys (rule_id, name, key_hash, key_hint, active, created_at) VALUES (?, ?, ?, ?, 1, ?)')
-        .bind(ctx.rule.id, name, await hashKey(key), key.slice(-4), getLocalTime()).run();
+    const { key } = await newMcpKey(env, ctx.rule.id, name);
     return { key, name, url: await mcpUrl(env) };
 }
 

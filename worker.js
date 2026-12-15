@@ -28,6 +28,8 @@ import regFormJs from './registration/client/client-reg-form.js';
 import regParentsJs from './registration/client/client-reg-parents.js';
 import regSettingsJs from './registration/client/client-reg-settings.js';
 import regAiJs from './registration/client/client-reg-ai.js';
+import regOauthJs from './registration/client/client-oauth.js';
+import oauthHtml from './registration/client/oauth.html';
 
 import { CORS, json, errorResponse, notFound } from './http.js';
 import { ensureSchema } from './migrate.js';
@@ -45,6 +47,7 @@ import { getRegSettings, updateRegSettings, regSettings } from './registration/r
 import { audioStatus, uploadAudio, playAudio, listRecordings } from './registration/reg_yemot_api.js';
 import { handleMcp } from './mcp/mcp_server.js';
 import { listMcpKeys, createMcpKey, deleteMcpKey } from './mcp/mcp_keys.js';
+import { handleOauthPublic, authServer, protectedResource, register as oauthRegister, token as oauthToken, checkAuthorize, approve as oauthApprove, createManualClient } from './mcp/mcp_oauth.js';
 import { listRegistrations, createRegistration, updateRegistration, deleteRegistration, listParents, createParent, updateParent, deleteParent, deleteParents, importParents, regCalls } from './registration/reg_api.js';
 
 const API_VERSION = '2.0.0';
@@ -73,7 +76,8 @@ const REG_FILES = {
     '/client-reg-form.js': [regFormJs, JS],
     '/client-reg-parents.js': [regParentsJs, JS],
     '/client-reg-settings.js': [regSettingsJs, JS],
-    '/client-reg-ai.js': [regAiJs, JS]
+    '/client-reg-ai.js': [regAiJs, JS],
+    '/client-oauth.js': [regOauthJs, JS]
 };
 
 // [שיטה, נתיב, פעולה(request, env, ctx, params, url)] — כולם דורשים כניסה
@@ -97,6 +101,8 @@ const ROUTES = [
     ['GET', /^\/admin\/mcp-keys$/, (r, e, c) => listMcpKeys(e, c)],
     ['POST', /^\/admin\/mcp-keys$/, (r, e, c) => createMcpKey(r, e, c)],
     ['DELETE', /^\/admin\/mcp-keys\/(\d+)$/, (r, e, c, p) => deleteMcpKey(e, c, +p[1])],
+    ['POST', /^\/admin\/oauth-clients$/, (r, e, c) => createManualClient(r, e, c)],
+    ['POST', /^\/oauth\/approve$/, (r, e, c) => oauthApprove(r, e, c)],
     ['GET', /^\/admin\/login-log$/, (r, e, c) => loginLog(e, c)],
     ['GET', /^\/admin\/my-ip$/, (r, e, c) => { requireSuper(c); return { ip: r.headers.get('cf-connecting-ip') || '' }; }],
 
@@ -158,6 +164,7 @@ async function handleApi(request, env, path, url) {
     if (path === '/auth/login' && request.method === 'POST') return json(await login(request, env));
     if (path === '/auth/google' && request.method === 'POST') return json(await loginGoogle(request, env));
     if (path === '/auth/options' && request.method === 'GET') return json(await loginOptions(env));
+    if (path === '/oauth/check' && request.method === 'GET') return json(await checkAuthorize(env, url));
     for (const [method, re, handler] of ROUTES) {
         if (method !== request.method) continue;
         const p = re.exec(path);
@@ -174,6 +181,9 @@ export default {
         const url = new URL(request.url);
         let path = url.pathname;
         if (path === BASE) return Response.redirect(`${url.origin}${BASE}/`, 301);
+        // מטא-דאטה של OAuth בשורש הדומיין (RFC 8414 / 9728): /.well-known/<סוג>/asifa...
+        const wk = /^\/\.well-known\/(oauth-authorization-server|openid-configuration|oauth-protected-resource)\/asifa(\/mcp)?\/?$/.exec(path);
+        if (wk) return wk[1] === 'oauth-protected-resource' ? protectedResource(url.origin) : authServer(url.origin);
         if (!path.startsWith(`${BASE}/`)) return new Response('Not found', { status: 404 });
         path = path.slice(BASE.length);
 
@@ -202,6 +212,18 @@ export default {
                 }
                 return new Response('id_list_message=t-אירעה תקלה זמנית במערכת נסו שוב מאוחר יותר&go_to_folder=hangup', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
             }
+        }
+
+        // OAuth לחיבור אפליקציות AI (Gemini): מטא-דאטה, דף האישור, רישום לקוח והחלפת קוד במפתח
+        if (path.startsWith('/.well-known/') || path.startsWith('/oauth/')) {
+            try {
+                const pub = await handleOauthPublic(request, path, url.origin, oauthHtml);
+                if (pub) return pub;
+                if (request.method === 'POST' && (path === '/oauth/register' || path === '/oauth/token')) {
+                    await ensureSchema(env);
+                    return path === '/oauth/register' ? await oauthRegister(request, env) : await oauthToken(request, env);
+                }
+            } catch (e) { return errorResponse(e); }
         }
 
         // שרת MCP לחיבור עוזר AI (מפתח של מנהל-על): /asifa/mcp

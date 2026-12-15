@@ -32,10 +32,13 @@ export const AiView = {
                 <div class="actions"><button class="btn btn-primary" id="kNew"><i class="fas fa-key"></i> מפתח חדש</button></div></div>
             <div class="settings-grid">
                 <div class="card">
-                    <h3><i class="fas fa-plug"></i> פרטי החיבור</h3>
-                    <p class="card-desc">כתובת השרת (Streamable HTTP), ובכותרת: Authorization: Bearer &lt;המפתח&gt;</p>
+                    <h3><i class="fas fa-plug"></i> חיבור מ-Gemini (באתר / באפליקציה)</h3>
+                    <p class="card-desc">בהוספת שרת MCP מדביקים את הכתובת הזו, משאירים את מזהה הלקוח והסוד ריקים ולוחצים "הבא".
+                        ייפתח דף כניסה — נכנסים עם המשתמש של מנהל-העל ומאשרים.</p>
                     <div class="code-box">${esc(d.url)}</div>
-                    <p class="card-desc" style="margin-top:12px">ב-Gemini CLI: יוצרים מפתח, ומדביקים את ההגדרה שמוצגת בקובץ ‎~/.gemini/settings.json. בדיקה: הפקודה ‎/mcp בתוך Gemini.</p>
+                    <button class="btn btn-sm btn-outline" id="cCopy" style="margin-top:6px"><i class="fas fa-copy"></i> העתקת הכתובת</button>
+                    <p class="card-desc" style="margin-top:12px">אם האפליקציה דורשת מזהה לקוח וסוד: <a href="#" id="cNew">יצירת מזהה לקוח</a>.
+                        ב-Gemini CLI אפשר גם עם מפתח קבוע (כפתור "מפתח חדש").</p>
                 </div>
                 <div class="card">
                     <h3><i class="fas fa-shield-alt"></i> אבטחה</h3>
@@ -44,7 +47,7 @@ export const AiView = {
                 </div>
             </div>
             <div class="card flush" style="margin-top:14px">
-                <div class="card-head"><h3><i class="fas fa-key"></i> המפתחות שלי</h3></div>
+                <div class="card-head"><h3><i class="fas fa-key"></i> חיבורים ומפתחות פעילים</h3></div>
                 <div class="table-container">${d.keys.length ? `<table class="modern-table reg-table"><thead><tr><th>שם</th><th>מסתיים ב-</th><th>נוצר</th><th>שימוש אחרון</th><th></th></tr></thead><tbody>
                     ${d.keys.map(k => `<tr data-id="${k.id}"><td>${esc(k.name)}</td><td class="num"><span class="ltr">…${esc(k.key_hint)}</span></td><td class="num">${esc(dateTimeFmt(k.created_at))}</td>
                         <td class="num">${k.last_used_at ? esc(dateTimeFmt(k.last_used_at)) : '<span class="text-muted">עדיין לא</span>'}</td>
@@ -62,6 +65,20 @@ export const AiView = {
                 }
             }, { label: 'ביטול' }]
         });
+        $('#cCopy', el).onclick = async () => { try { await navigator.clipboard.writeText(d.url); ok('הועתק'); } catch (e) { fail(new Error('ההעתקה נכשלה')); } };
+        $('#cNew', el).onclick = async e => {
+            e.preventDefault();
+            try {
+                const r = await post('/admin/oauth-clients', { name: 'Gemini' });
+                modal({
+                    title: 'מזהה לקוח OAuth', icon: 'fa-id-card', wide: true,
+                    body: `<div class="notice warning"><i class="fas fa-exclamation-triangle"></i><span>הסוד מוצג פעם אחת בלבד. מדביקים את שניהם בהגדרות הנוספות של החיבור.</span></div>
+                        <label class="field"><span>מזהה לקוח (Client ID)</span><div class="code-box">${esc(r.client_id)}</div></label>
+                        <label class="field"><span>סוד הלקוח (Client Secret)</span><div class="code-box">${esc(r.client_secret)}</div></label>`,
+                    buttons: [{ label: 'סגירה', cls: 'btn-primary' }]
+                });
+            } catch (er) { fail(er); }
+        };
         $$('[data-del]', el).forEach(b => {
             b.onclick = async () => {
                 if (!await confirmDialog('ביטול מפתח', 'העוזר שמשתמש במפתח הזה ינותק מיד. להמשיך?', { okLabel: 'ביטול המפתח', danger: true })) return;

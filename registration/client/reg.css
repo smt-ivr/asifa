@@ -115,3 +115,16 @@
 .token-line { display: flex; gap: 8px; align-items: center; }
 .token-line .input { flex: 1; }
 @media (max-width: 900px) { .file-row { grid-template-columns: 1fr 90px; } .file-row .f-state, .file-row .acts { grid-column: span 1; } }
+
+/* ---------- דף אישור חיבור AI (OAuth) ---------- */
+.oauth-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.oauth-card { background: #fff; border-radius: 16px; box-shadow: 0 10px 40px rgba(0,0,0,.12); padding: 32px; max-width: 480px; width: 100%; text-align: center; }
+.oauth-logo { width: 64px; height: 64px; object-fit: contain; margin-bottom: 8px; }
+.oauth-card h1 { font-size: 1.4rem; margin: 0 0 16px; }
+.oauth-lead { font-size: 1.05rem; }
+.oauth-list { list-style: none; padding: 0; margin: 16px 0; text-align: right; }
+.oauth-list li { padding: 8px 0; display: flex; gap: 10px; align-items: center; }
+.oauth-list i { color: var(--primary, #2563eb); width: 20px; }
+.oauth-who { color: #666; font-size: .9rem; }
+.oauth-actions { display: flex; gap: 10px; justify-content: center; margin: 20px 0 8px; }
+.oauth-note { color: #888; font-size: .85rem; }
