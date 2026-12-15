@@ -3,6 +3,7 @@
 //    /asifa/            אתר הניהול (קבצי client/)
 //    /asifa/api/...     API (JSON, Authorization: Bearer <token>)
 //    /asifa/registration/   ממשק הרישום לפעוטון / גן (קבצי registration/client/)
+//    /asifa/mcp             שרת MCP לעוזר AI (Gemini / Claude) — מפתח של מנהל-על
 //    /asifa/api/yemot/<id>      קו אסיפת ההורים · /asifa/api/reg-yemot/<id>  קו הרישום
 // ============================================================
 import indexHtml from './client/index.html';
@@ -26,6 +27,7 @@ import regListJs from './registration/client/client-reg-list.js';
 import regFormJs from './registration/client/client-reg-form.js';
 import regParentsJs from './registration/client/client-reg-parents.js';
 import regSettingsJs from './registration/client/client-reg-settings.js';
+import regAiJs from './registration/client/client-reg-ai.js';
 
 import { CORS, json, errorResponse, notFound } from './http.js';
 import { ensureSchema } from './migrate.js';
@@ -41,6 +43,8 @@ import { handleYemot, findTenant } from './yemot.js';
 import { handleRegYemot, exitTo } from './registration/reg_yemot.js';
 import { getRegSettings, updateRegSettings, regSettings } from './registration/reg_settings.js';
 import { audioStatus, uploadAudio, playAudio, listRecordings } from './registration/reg_yemot_api.js';
+import { handleMcp } from './mcp/mcp_server.js';
+import { listMcpKeys, createMcpKey, deleteMcpKey } from './mcp/mcp_keys.js';
 import { listRegistrations, createRegistration, updateRegistration, deleteRegistration, listParents, createParent, updateParent, deleteParent, deleteParents, importParents, regCalls } from './registration/reg_api.js';
 
 const API_VERSION = '2.0.0';
@@ -68,7 +72,8 @@ const REG_FILES = {
     '/client-reg-list.js': [regListJs, JS],
     '/client-reg-form.js': [regFormJs, JS],
     '/client-reg-parents.js': [regParentsJs, JS],
-    '/client-reg-settings.js': [regSettingsJs, JS]
+    '/client-reg-settings.js': [regSettingsJs, JS],
+    '/client-reg-ai.js': [regAiJs, JS]
 };
 
 // [שיטה, נתיב, פעולה(request, env, ctx, params, url)] — כולם דורשים כניסה
@@ -89,6 +94,9 @@ const ROUTES = [
     ['PUT', /^\/admin\/settings$/, (r, e, c) => updateSettings(r, e, c)],
     ['POST', /^\/admin\/settings\/preview$/, (r, e, c) => previewTemplate(r, e, c)],
     ['POST', /^\/admin\/settings\/test-mail$/, (r, e, c) => testMail(r, e, c)],
+    ['GET', /^\/admin\/mcp-keys$/, (r, e, c) => listMcpKeys(e, c)],
+    ['POST', /^\/admin\/mcp-keys$/, (r, e, c) => createMcpKey(r, e, c)],
+    ['DELETE', /^\/admin\/mcp-keys\/(\d+)$/, (r, e, c, p) => deleteMcpKey(e, c, +p[1])],
     ['GET', /^\/admin\/login-log$/, (r, e, c) => loginLog(e, c)],
     ['GET', /^\/admin\/my-ip$/, (r, e, c) => { requireSuper(c); return { ip: r.headers.get('cf-connecting-ip') || '' }; }],
 
@@ -194,6 +202,11 @@ export default {
                 }
                 return new Response('id_list_message=t-אירעה תקלה זמנית במערכת נסו שוב מאוחר יותר&go_to_folder=hangup', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
             }
+        }
+
+        // שרת MCP לחיבור עוזר AI (מפתח של מנהל-על): /asifa/mcp
+        if (path === '/mcp' || path === '/mcp/') {
+            try { return await handleMcp(request, env); } catch (e) { return errorResponse(e); }
         }
 
         // ממשק הרישום: /asifa/registration/

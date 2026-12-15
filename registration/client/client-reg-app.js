@@ -7,6 +7,7 @@ import { setupLogin, clearSession } from '/asifa/client-login.js';
 import { ListView } from './client-reg-list.js';
 import { ParentsView } from './client-reg-parents.js';
 import { SettingsView } from './client-reg-settings.js';
+import { AiView } from './client-reg-ai.js';
 
 const API_BASE = '/asifa/api';
 const TOKEN_KEY = 'asifa_token';
@@ -175,12 +176,14 @@ export function formData(form) {
 const VIEWS = {
     list: { title: 'נרשמים', icon: 'fa-list-ul', view: ListView },
     parents: { title: 'הורים מורשים', icon: 'fa-user-check', view: ParentsView },
-    settings: { title: 'הגדרות רישום', icon: 'fa-sliders-h', view: SettingsView }
+    settings: { title: 'הגדרות רישום', icon: 'fa-sliders-h', view: SettingsView },
+    ai: { title: 'חיבור AI', icon: 'fa-robot', view: AiView, superOnly: true }
 };
+const allowedView = k => VIEWS[k] && (!VIEWS[k].superOnly || (state.user && state.user.role === 'super'));
 
 const currentPage = () => {
     const p = location.hash.replace(/^#\/?/, '').split('?')[0];
-    return VIEWS[p] ? p : 'list';
+    return allowedView(p) ? p : 'list';
 };
 
 export function go(page) {
@@ -193,9 +196,7 @@ function buildShell() {
     const u = state.user;
     const isSuper = u.role === 'super';
     $('#tenantName').textContent = (u.tenant ? u.tenant.name : state.tenantName) || (isSuper ? 'ניהול-על' : '');
-    $('#tabs').innerHTML = inTenant()
-        ? Object.entries(VIEWS).map(([k, v]) => `<a href="#${k}" class="reg-tab" data-page="${k}"><i class="fas ${v.icon}"></i> ${v.title}</a>`).join('')
-        : '';
+    $('#tabs').innerHTML = Object.entries(VIEWS).filter(([k, v]) => allowedView(k) && (inTenant() || v.superOnly)).map(([k, v]) => `<a href="#${k}" class="reg-tab" data-page="${k}"><i class="fas ${v.icon}"></i> ${v.title}</a>`).join('');
     $('#userBox').innerHTML = `<a class="reg-link" href="/asifa/"><i class="fas fa-arrow-right"></i> אסיפת הורים</a>`
         + (isSuper && state.tenantOverride ? `<span class="topbar-badge tenant-badge"><i class="fas fa-school"></i> ${esc(state.tenantName)} <button id="leaveTenant">החלפה</button></span>` : '')
         + `<span class="topbar-badge"><i class="fas fa-user"></i> ${esc(u.name)}</span>`
@@ -231,7 +232,7 @@ export async function render() {
     const el = $('#view');
     el.innerHTML = loading();
     try {
-        if (!inTenant()) {
+        if (!inTenant() && !(currentPage() === 'ai' && location.hash.includes('ai'))) {
             if (state.user.role !== 'super') throw new Error('אין מוסד משויך למשתמש');
             document.title = 'בחירת מוסד · רישום';
             return await tenantPicker(el);

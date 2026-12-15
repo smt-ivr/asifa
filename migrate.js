@@ -7,13 +7,15 @@ import m0002 from './migrations/0002_access_email.sql';
 import m0003 from './migrations/0003_settings.sql';
 import m0004 from './migrations/0004_phone.sql';
 import m0005 from './migrations/0005_registration.sql';
+import m0006 from './migrations/0006_mcp_keys.sql';
 
 const MIGRATIONS = [
     { version: 1, name: '0001_platform', sql: m0001 },
     { version: 2, name: '0002_access_email', sql: m0002 },
     { version: 3, name: '0003_settings', sql: m0003 },
     { version: 4, name: '0004_phone', sql: m0004 },
-    { version: 5, name: '0005_registration', sql: m0005 }
+    { version: 5, name: '0005_registration', sql: m0005 },
+    { version: 6, name: '0006_mcp_keys', sql: m0006 }
 ];
 let ready = null;
 
