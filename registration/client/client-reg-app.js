@@ -62,6 +62,39 @@ export async function api(method, path, body) {
     return data.data;
 }
 export const get = p => api('GET', p);
+
+// קובץ (שמע) מהשרת עם הכניסה -> כתובת blob להשמעה
+export async function apiBlob(path) {
+    const headers = {};
+    const token = store.get(TOKEN_KEY);
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (state.tenantOverride) headers['X-Tenant'] = String(state.tenantOverride);
+    const res = await fetch(API_BASE + path, { headers });
+    const type = res.headers.get('content-type') || '';
+    if (!res.ok || type.includes('json')) {
+        const d = await res.json().catch(() => null);
+        throw new Error(d && d.error ? d.error.message : 'הקובץ לא נמצא');
+    }
+    return URL.createObjectURL(await res.blob());
+}
+
+// נגן יחיד לכל הממשק: לחיצה נוספת עוצרת
+let player = null;
+export async function playPath(path, btn) {
+    if (player) { player.audio.pause(); const was = player.btn; player.btn.classList.remove('playing'); player = null; if (was === btn) return; }
+    btn.classList.add('playing');
+    try {
+        const url = await apiBlob(`/registration/audio/play?path=${encodeURIComponent(path)}`);
+        const audio = new Audio(url);
+        player = { audio, btn };
+        audio.onended = () => { btn.classList.remove('playing'); player = null; URL.revokeObjectURL(url); };
+        await audio.play();
+    } catch (e) {
+        btn.classList.remove('playing');
+        player = null;
+        fail(e);
+    }
+}
 export const post = (p, b) => api('POST', p, b || {});
 export const put = (p, b) => api('PUT', p, b || {});
 export const del = (p, b) => api('DELETE', p, b);

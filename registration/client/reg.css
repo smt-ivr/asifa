@@ -98,3 +98,20 @@
     .settings-grid, .files-grid { grid-template-columns: 1fr; }
     .form-grid { grid-template-columns: 1fr; }
 }
+
+/* ---------- קבצי שמע וטוקן ---------- */
+.file-row { display: grid; grid-template-columns: minmax(150px, 1.3fr) 110px minmax(120px, 1fr) auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px dashed var(--border-color); }
+.file-row:last-child { border-bottom: 0; }
+.file-row .lbl b { display: block; color: var(--text-strong); font-size: .88rem; }
+.file-row .lbl small { color: var(--text-muted); font-size: .75rem; }
+.file-row .input { direction: ltr; text-align: right; font-family: ui-monospace, monospace; }
+.file-row .acts { display: flex; gap: 4px; align-items: center; justify-content: flex-end; }
+.f-state { font-size: .75rem; white-space: nowrap; }
+.f-state.ok { color: #059669; }
+.f-state.miss { color: #dc2626; }
+.f-state.ext { color: var(--text-muted); }
+.icon-btn.playing { color: #059669; background: #ecfdf5; }
+.icon-btn.playing i::before { content: '\f04d'; }
+.token-line { display: flex; gap: 8px; align-items: center; }
+.token-line .input { flex: 1; }
+@media (max-width: 900px) { .file-row { grid-template-columns: 1fr 90px; } .file-row .f-state, .file-row .acts { grid-column: span 1; } }

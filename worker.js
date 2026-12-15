@@ -40,6 +40,7 @@ import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, 
 import { handleYemot, findTenant } from './yemot.js';
 import { handleRegYemot, exitTo } from './registration/reg_yemot.js';
 import { getRegSettings, updateRegSettings, regSettings } from './registration/reg_settings.js';
+import { audioStatus, uploadAudio, playAudio, listRecordings } from './registration/reg_yemot_api.js';
 import { listRegistrations, createRegistration, updateRegistration, deleteRegistration, listParents, createParent, updateParent, deleteParent, deleteParents, importParents, regCalls } from './registration/reg_api.js';
 
 const API_VERSION = '2.0.0';
@@ -128,6 +129,10 @@ const ROUTES = [
     ['GET', /^\/registration\/settings$/, (r, e, c) => getRegSettings(e, c)],
     ['PUT', /^\/registration\/settings$/, (r, e, c) => updateRegSettings(r, e, c)],
     ['GET', /^\/registration\/calls$/, (r, e, c) => regCalls(e, c)],
+    ['GET', /^\/registration\/audio$/, (r, e, c) => audioStatus(e, c)],
+    ['POST', /^\/registration\/audio\/upload$/, (r, e, c) => uploadAudio(r, e, c)],
+    ['GET', /^\/registration\/audio\/play$/, (r, e, c, p, u) => playAudio(e, c, u)],
+    ['GET', /^\/registration\/recordings$/, (r, e, c) => listRecordings(e, c)],
     ['GET', /^\/registration\/parents$/, (r, e, c) => listParents(e, c)],
     ['POST', /^\/registration\/parents$/, (r, e, c) => createParent(r, e, c)],
     ['POST', /^\/registration\/parents\/import$/, (r, e, c) => importParents(r, e, c)],
@@ -150,7 +155,8 @@ async function handleApi(request, env, path, url) {
         const p = re.exec(path);
         if (!p) continue;
         const ctx = await authenticate(request, env);
-        return json(await handler(request, env, ctx, p, url));
+        const out = await handler(request, env, ctx, p, url);
+        return out instanceof Response ? out : json(out);   // קובץ (השמעת שמע) עובר כפי שהוא
     }
     throw notFound('הנתיב לא נמצא');
 }

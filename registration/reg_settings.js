@@ -49,6 +49,9 @@ export function defaultSettings() {
         enabled: false,
         exit_folder: '/3',
         files_base: '',
+        ext_path: '',                                               // נתיב שלוחת הרישום בימות (להעלאת הקבצים מהממשק)
+        voice_folder: 'Trash/ApiVoice',                             // היכן ימות שומרת את הקלטות התמלול
+        yemot_token: '',                                            // סודי — לא חוזר לדפדפן
         steps: { eligible: true, intro: true, greg: true, name: true, confirm: false },
         tracks: { pre: { name: 'פעוטון', year: 'תשפ"ח' }, gan: { name: 'גן רבי וייס', year: 'תשפ"ט' } },
         year_mode: 'digit',                                         // digit = ספרה לפי טבלה · four = 4 ספרות (5784)
@@ -92,8 +95,10 @@ export async function regApiUrl(env, tenantId) {
 export async function getRegSettings(env, ctx) {
     requireTenant(ctx);
     const url = await regApiUrl(env, ctx.tenant.id);
+    const { yemot_token, ...settings } = regSettings(ctx.tenant);
     return {
-        settings: regSettings(ctx.tenant), defaults: defaultSettings(),
+        settings: { ...settings, token_set: !!yemot_token, token_hint: yemot_token ? `••••${yemot_token.slice(-4)}` : '' },
+        defaults: (({ yemot_token: _t, ...d }) => d)(defaultSettings()),
         files: FILES.map(([key, def, label, hint]) => ({ key, def, label, hint })),
         steps: STEPS.map(([key, label, hint]) => ({ key, label, hint })),
         api_url: url, ext_ini: `type=api\napi_link=${url}\napi_say_tts=no`
@@ -117,6 +122,15 @@ export async function updateRegSettings(request, env, ctx) {
     for (const k of ['enabled', 'not_needed_blocks', 'block_dup_id', 'also_student_phones']) if (body[k] !== undefined) s[k] = bool(body[k]);
     if (body.exit_folder !== undefined) s.exit_folder = folder(body.exit_folder, 'שלוחת היציאה') || '/3';
     if (body.files_base !== undefined) s.files_base = folder(body.files_base, 'תיקיית הקבצים');
+    if (body.ext_path !== undefined) s.ext_path = folder(body.ext_path, 'נתיב שלוחת הרישום');
+    if (body.voice_folder !== undefined) s.voice_folder = folder('/' + str(body.voice_folder, 80).replace(/^\/+/, ''), 'תיקיית ההקלטות').replace(/^\/+/, '');
+    // טוקן: ריק = ללא שינוי, clear_token = מחיקה
+    if (body.yemot_token) {
+        const tk = str(body.yemot_token, 200).replace(/\s/g, '');
+        if (!/^[\w:.@-]{6,}$/.test(tk)) throw badRequest('הטוקן של ימות המשיח אינו תקין');
+        s.yemot_token = tk;
+    }
+    if (body.clear_token) s.yemot_token = '';
     if (body.steps) for (const [k] of STEPS) if (body.steps[k] !== undefined) s.steps[k] = bool(body.steps[k]);
     if (body.tracks) {
         for (const k of ['pre', 'gan']) {

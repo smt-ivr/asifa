@@ -1,10 +1,31 @@
 // ============================================================
 //  client-reg-list.js — טבלת הנרשמים: חיפוש, סינון, מיון, עריכה, מחיקה, הוספה וייצוא
 // ============================================================
-import { get, del, esc, $, $$, ok, fail, phoneFmt, emptyState, confirmDialog, dateTimeFmt } from './client-reg-app.js';
+import { get, del, esc, $, $$, ok, fail, phoneFmt, emptyState, confirmDialog, dateTimeFmt, playPath } from './client-reg-app.js';
 import { openRegForm } from './client-reg-form.js';
 
-const view = { rows: [], settings: null, q: '', track: '', year: '', status: '', sort: 'created_at', dir: -1 };
+const view = { rows: [], settings: null, q: '', track: '', year: '', status: '', sort: 'created_at', dir: -1, recs: [] };
+
+// ---------- התאמת הקלטת השם לרישום ----------
+// ימות שומרת לכל הקלטה את הטלפון והשעה. רישום = אותו טלפון, וההקלטה עד 15 דקות לפני השמירה (או 2 דקות אחריה)
+const ymTime = t => { const m = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})/.exec(String(t || '')); return m ? Date.UTC(+m[3], m[2] - 1, +m[1], +m[4], +m[5]) : null; };
+const localTime = t => { const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(String(t || '')); return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]) : null; };
+const tail9 = p => String(p || '').replace(/\D/g, '').slice(-9);
+function recordingOf(r) {
+    if (r.recording) return r.recording;
+    if (!r.needed || r.source !== 'phone' || !r.phone || !view.recs.length) return null;
+    const at = localTime(r.created_at);
+    let best = null, bestGap = Infinity;
+    for (const f of view.recs) {
+        if (tail9(f.phone) !== tail9(r.phone)) continue;
+        const t = ymTime(f.mtime || f.date);
+        if (t === null || at === null) continue;
+        const gap = at - t;
+        if (gap < -2 * 60000 || gap > 15 * 60000) continue;
+        if (Math.abs(gap) < bestGap) { best = f; bestGap = Math.abs(gap); }
+    }
+    return best ? best.what : null;
+}
 
 // העמודות — משמשות גם לטבלה וגם לייצוא
 const COLS = [
@@ -65,7 +86,8 @@ function stats() {
 function rowHtml(r) {
     const warn = r.mismatch ? '<i class="fas fa-exclamation-triangle warn-ico" title="התאריך העברי והלועזי אינם תואמים"></i>' : '';
     const src = r.source === 'admin' ? '<i class="fas fa-keyboard src-ico" title="נוסף ידנית"></i>' : '<i class="fas fa-phone src-ico" title="נרשם בטלפון"></i>';
-    const audio = r.recording ? ` <a class="icon-btn" href="${esc(r.recording)}" target="_blank" rel="noopener" title="האזנה להקלטה"><i class="fas fa-play-circle"></i></a>` : '';
+    const rec = recordingOf(r);
+    const audio = rec ? ` <button class="icon-btn" data-rec="${esc(rec)}" title="האזנה להקלטת השם"><i class="fas fa-play-circle"></i></button>` : '';
     return `<tr data-id="${r.id}" class="${r.needed ? '' : 'not-needed'}">
         <td class="num">${src}${esc(dateTimeFmt(r.created_at))}</td>
         <td class="wrap">${esc(r.parent_name || '—')}<span class="sub ltr">${esc(phoneFmt(r.phone))}</span></td>
@@ -99,6 +121,8 @@ function drawTable(el) {
     });
     $$('tr[data-id]', el).forEach(tr => {
         const r = view.rows.find(x => x.id === +tr.dataset.id);
+        const recBtn = tr.querySelector('[data-rec]');
+        if (recBtn) recBtn.onclick = () => playPath(recBtn.dataset.rec, recBtn);
         tr.querySelector('[data-act=edit]').onclick = () => openRegForm(r, view.settings, saved => { Object.assign(r, saved); refresh(el); });
         tr.querySelector('[data-act=del]').onclick = async () => {
             const what = r.needed ? `הרישום של ${r.child_name || r.id_number || 'הילד'}` : `העדכון "לא נדרש רישום" של ${r.parent_name || phoneFmt(r.phone)}`;
@@ -185,5 +209,9 @@ export const ListView = {
         $('#xXlsx', el).onclick = exportXlsx;
         $('#addReg', el).onclick = () => openRegForm(null, view.settings, saved => { view.rows.unshift(saved); refresh(el); });
         refresh(el);
+        // הקלטות השמות מימות — ברקע, לא מעכב את הטבלה
+        if (s.token_set && s.voice_folder) {
+            get('/registration/recordings').then(r => { view.recs = r.files || []; if (view.recs.length) drawTable(el); }).catch(() => {});
+        }
     }
 };

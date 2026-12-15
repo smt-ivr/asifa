@@ -2,7 +2,7 @@
 //  client-reg-settings.js — מסך הגדרות הרישום. כל מה שהקו הטלפוני עושה נקבע כאן:
 //  פתיחה/סגירה, חיבור לימות, שלבים פעילים, מסלולים, שנות לידה, הגבלות, התראות וקבצי השמע
 // ============================================================
-import { get, put, esc, $, $$, ok, fail } from './client-reg-app.js';
+import { get, put, post, esc, $, $$, ok, fail, playPath } from './client-reg-app.js';
 import { gematria, isLeapYear } from './client-reg-form.js';
 
 const HEB = { 'א': 1, 'ב': 2, 'ג': 3, 'ד': 4, 'ה': 5, 'ו': 6, 'ז': 7, 'ח': 8, 'ט': 9, 'י': 10, 'כ': 20, 'ך': 20, 'ל': 30, 'מ': 40, 'ם': 40, 'נ': 50, 'ן': 50, 'ס': 60, 'ע': 70, 'פ': 80, 'ף': 80, 'צ': 90, 'ץ': 90, 'ק': 100, 'ר': 200, 'ש': 300, 'ת': 400 };
@@ -56,6 +56,16 @@ export const SettingsView = {
                     <p class="card-desc">להדביק בהגדרות שלוחת הרישום (ext.ini):</p>
                     <div class="code-box">${esc(d.ext_ini)}</div>
                     <button class="btn btn-sm btn-outline" id="sCopy" style="margin-top:8px"><i class="fas fa-copy"></i> העתקה</button>
+                    <label class="field" style="margin-top:14px"><span>טוקן של ימות המשיח</span>
+                        <div class="token-line"><input class="input ltr-input" id="sToken" type="password" autocomplete="off" placeholder="${s.token_set ? `מוגדר ${esc(s.token_hint)} — להחלפה הקלידו חדש` : 'מספר מערכת:סיסמה, או מפתח API'}">
+                            ${s.token_set ? '<button class="btn btn-sm btn-danger" id="sTokenClear" type="button">מחיקה</button>' : ''}</div>
+                        <small>לצורך העלאת קבצי השמע והשמעת הקלטות השמות. נשמר בשרת בלבד ולא מוצג שוב</small></label>
+                    <div class="form-grid" style="margin-top:10px">
+                        <label class="field"><span>נתיב שלוחת הרישום בימות</span><input class="input ltr-input" id="sExtPath" value="${esc(s.ext_path)}" placeholder="/5">
+                            <small>לשם יועלו הקבצים (אם לא הוגדרה תיקיית קבצים)</small></label>
+                        <label class="field"><span>תיקיית הקלטות התמלול</span><input class="input ltr-input" id="sVoice" value="${esc(s.voice_folder)}" placeholder="Trash/ApiVoice">
+                            <small>היכן ימות שומרת את הקלטות שם הילד</small></label>
+                    </div>
                 </div>
 
                 <div class="card">
@@ -134,13 +144,19 @@ export const SettingsView = {
 
                 <div class="card span-2">
                     <div class="card-head"><h3><i class="fas fa-file-audio"></i> קבצי השמע</h3>
-                        <button class="btn btn-sm btn-outline" id="fReset"><i class="fas fa-undo"></i> שחזור ברירות המחדל</button></div>
-                    <p class="card-desc">שם הקובץ בלי סיומת (למשל 5 עבור 5.wav). ריק = לא מושמע כלום בשלב הזה. ערך עם קידומת (m-1000) נשלח לימות כפי שהוא</p>
-                    <div class="files-grid">
-                        ${d.files.map(fl => `<label class="field"><span>${esc(fl.label)}</span>
-                            <input class="input f-file" data-key="${fl.key}" value="${esc(s.files[fl.key] || '')}" placeholder="${esc(fl.def || '—')}">
-                            ${fl.hint ? `<small>${esc(fl.hint)}</small>` : ''}</label>`).join('')}
-                    </div>
+                        <div class="actions"><button class="btn btn-sm btn-outline" id="fRefresh"><i class="fas fa-sync"></i> בדיקה מול ימות</button>
+                        <button class="btn btn-sm btn-outline" id="fReset"><i class="fas fa-undo"></i> שחזור ברירות המחדל</button></div></div>
+                    <p class="card-desc">שם הקובץ בלי סיומת (למשל 5 עבור 5.wav). ריק = לא מושמע כלום בשלב הזה. ערך עם קידומת (m-1000) נשלח לימות כפי שהוא.
+                        העלאה: wav / mp3 / כל קובץ שמע — ימות ממירה אוטומטית. שינוי שם קובץ — שומרים קודם ואז מעלים</p>
+                    <div id="fStatusNote"></div>
+                    ${d.files.map(fl => `<div class="file-row" data-key="${fl.key}">
+                        <div class="lbl"><b>${esc(fl.label)}</b>${fl.hint ? `<small>${esc(fl.hint)}</small>` : ''}</div>
+                        <input class="input f-file" data-key="${fl.key}" value="${esc(s.files[fl.key] || '')}" placeholder="${esc(fl.def || '—')}">
+                        <span class="f-state" data-state="${fl.key}"></span>
+                        <div class="acts">
+                            <button class="icon-btn" data-play="${fl.key}" title="השמעה" disabled><i class="fas fa-play"></i></button>
+                            <label class="btn btn-sm btn-secondary" title="העלאה לימות"><i class="fas fa-upload"></i> העלאה<input type="file" accept="audio/*,.wav,.mp3,.ogg,.m4a" data-up="${fl.key}" hidden></label>
+                        </div></div>`).join('')}
                 </div>
             </div>
             <div class="save-bar"><button class="btn btn-primary" id="sSave"><i class="fas fa-save"></i> שמירת ההגדרות</button></div>`;
@@ -200,6 +216,64 @@ export const SettingsView = {
             ok('ברירות המחדל הוחזרו — לחצו "שמירה"');
         };
 
+        // ---------- קבצי השמע מול ימות ----------
+        let audio = null;
+        const loadAudio = async () => {
+            const note = $('#fStatusNote', el);
+            $$('.f-state', el).forEach(x => { x.textContent = ''; x.className = 'f-state'; });
+            if (!s.token_set) { note.innerHTML = '<div class="notice"><i class="fas fa-info-circle"></i><span>להעלאה ישירה ולבדיקה אילו קבצים קיימים — הגדירו טוקן של ימות המשיח ונתיב שלוחה, ושמרו</span></div>'; return; }
+            note.innerHTML = '<p class="text-muted"><i class="fas fa-spinner fa-spin"></i> בודק מול ימות...</p>';
+            try {
+                audio = await get('/registration/audio');
+                note.innerHTML = `<p class="text-muted" style="margin-bottom:6px">תיקייה בימות: <span class="ltr">${esc(audio.folder)}</span></p>`;
+                for (const f of audio.files) {
+                    const st = $(`[data-state="${f.key}"]`, el), pl = $(`[data-play="${f.key}"]`, el);
+                    if (!f.name) { st.textContent = '— לא מושמע'; st.className = 'f-state ext'; }
+                    else if (f.external) { st.textContent = 'הודעת מערכת'; st.className = 'f-state ext'; }
+                    else if (f.exists) { st.textContent = `✓ קיים${f.duration ? ` · ${f.duration}` : ''}`; st.className = 'f-state ok'; }
+                    else { st.textContent = '✗ חסר בימות'; st.className = 'f-state miss'; }
+                    pl.disabled = !f.exists;
+                    pl.onclick = () => f.what && playPath(f.what, pl);
+                }
+            } catch (e) {
+                note.innerHTML = `<div class="notice warning"><i class="fas fa-exclamation-triangle"></i><span>${esc(e.message)}</span></div>`;
+            }
+        };
+        $('#fRefresh', el).onclick = loadAudio;
+        $$('input[data-up]', el).forEach(inp => {
+            inp.onchange = async () => {
+                const file = inp.files[0];
+                inp.value = '';
+                if (!file) return;
+                const key = inp.dataset.up;
+                const typed = $(`.f-file[data-key="${key}"]`, el).value.trim();
+                if (typed !== (s.files[key] || '')) return fail(new Error('שם הקובץ שונה — שמרו את ההגדרות לפני ההעלאה'));
+                if (file.size > 15 * 1024 * 1024) return fail(new Error('הקובץ גדול מדי (עד 15MB)'));
+                const st = $(`[data-state="${key}"]`, el);
+                st.textContent = 'מעלה...';
+                st.className = 'f-state ext';
+                try {
+                    const data = await new Promise((res, rej) => {
+                        const fr = new FileReader();
+                        fr.onload = () => res(String(fr.result).split(',')[1] || '');
+                        fr.onerror = () => rej(new Error('לא ניתן לקרוא את הקובץ'));
+                        fr.readAsDataURL(file);
+                    });
+                    await post('/registration/audio/upload', { key, data, filename: file.name });
+                    ok(`הקובץ ${typed} הועלה לימות`);
+                    await loadAudio();
+                } catch (e) {
+                    st.textContent = '';
+                    fail(e);
+                }
+            };
+        });
+        loadAudio();
+        const tClear = $('#sTokenClear', el);
+        if (tClear) tClear.onclick = async () => {
+            try { await put('/registration/settings', { clear_token: true }); ok('הטוקן נמחק'); await SettingsView.render(el); } catch (e) { fail(e); }
+        };
+
         $('#sSave', el).onclick = async () => {
             const btn = $('#sSave', el);
             const mode = $('#maxMode', el).value;
@@ -207,6 +281,9 @@ export const SettingsView = {
                 enabled: $('#sEnabled', el).checked,
                 exit_folder: $('#sExit', el).value,
                 files_base: $('#sBase', el).value,
+                ext_path: $('#sExtPath', el).value,
+                voice_folder: $('#sVoice', el).value,
+                yemot_token: $('#sToken', el).value.trim() || undefined,
                 steps: Object.fromEntries(d.steps.map(st => [st.key, $(`#step_${st.key}`, el).checked])),
                 tracks: {
                     pre: { name: $('#tPreName', el).value, year: $('#tPreYear', el).value },
