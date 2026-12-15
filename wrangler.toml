@@ -3,6 +3,14 @@ main = "worker.js"
 compatibility_date = "2026-11-01"
 workers_dev = false
 
+# הנתיבים של ה-Worker (כולל כתובות הגילוי של OAuth בשורש הדומיין — נדרשות ל-Gemini)
+routes = [
+    { pattern = "smti.uk/asifa*", zone_name = "smti.uk" },
+    { pattern = "smti.uk/.well-known/oauth-authorization-server/asifa*", zone_name = "smti.uk" },
+    { pattern = "smti.uk/.well-known/oauth-protected-resource/asifa*", zone_name = "smti.uk" },
+    { pattern = "smti.uk/.well-known/openid-configuration/asifa*", zone_name = "smti.uk" }
+]
+
 # קבצי האתר (client/) והמיגרציות נכללים בוורקר כטקסט
 [[rules]]
 type = "Text"

@@ -148,14 +148,15 @@ const jsonOut = (body, status = 200, extra = {}) => new Response(JSON.stringify(
 
 export async function handleMcp(request, env) {
     if (request.method === 'OPTIONS') return new Response(null, { headers: HEADERS });
-    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405, headers: { ...HEADERS, Allow: 'POST, OPTIONS' } });
     await ensureSchema(env);
     let rule;
     try {
         rule = await authenticateMcp(request, env);
     } catch (e) {
-        return jsonOut({ jsonrpc: '2.0', id: null, error: { code: -32001, message: e.message } }, 401, { 'WWW-Authenticate': `Bearer realm="asifa-mcp", resource_metadata="${new URL(request.url).origin}/asifa/.well-known/oauth-protected-resource/mcp"` });
+        // גם GET בלי אימות מקבל 401 עם כתובת המטא-דאטה — כך אפליקציות מזהות שנדרש OAuth
+        return jsonOut({ jsonrpc: '2.0', id: null, error: { code: -32001, message: e.message } }, 401, { 'WWW-Authenticate': `Bearer realm="asifa-mcp", resource_metadata="${new URL(request.url).origin}/.well-known/oauth-protected-resource/asifa/mcp"` });
     }
+    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405, headers: { ...HEADERS, Allow: 'POST, OPTIONS' } });
     let body;
     try { body = await request.json(); } catch (e) { return jsonOut({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); }
     if (Array.isArray(body)) {
