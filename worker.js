@@ -2,6 +2,8 @@
 //  worker.js — נקודת הכניסה
 //    /asifa/            אתר הניהול (קבצי client/)
 //    /asifa/api/...     API (JSON, Authorization: Bearer <token>)
+//    /asifa/registration/   ממשק הרישום לפעוטון / גן (קבצי registration/client/)
+//    /asifa/api/yemot/<id>      קו אסיפת ההורים · /asifa/api/reg-yemot/<id>  קו הרישום
 // ============================================================
 import indexHtml from './client/index.html';
 import stylesCss from './client/styles.css';
@@ -17,6 +19,13 @@ import clientMeetingsJs from './client/client-meetings.js';
 import clientAdminJs from './client/client-admin.js';
 import clientBookingsJs from './client/client-bookings.js';
 import clientPhoneJs from './client/client-phone.js';
+import regIndexHtml from './registration/client/index.html';
+import regCss from './registration/client/reg.css';
+import regAppJs from './registration/client/client-reg-app.js';
+import regListJs from './registration/client/client-reg-list.js';
+import regFormJs from './registration/client/client-reg-form.js';
+import regParentsJs from './registration/client/client-reg-parents.js';
+import regSettingsJs from './registration/client/client-reg-settings.js';
 
 import { CORS, json, errorResponse, notFound } from './http.js';
 import { ensureSchema } from './migrate.js';
@@ -28,7 +37,10 @@ import { listStudents, createStudent, updateStudent, deleteStudent, deleteStuden
 import { listMeetings, createMeeting, meetingDetails, updateMeeting, deleteMeeting } from './meetings.js';
 import { dashboard } from './dashboard.js';
 import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, updateAbsence, callLog, addBlock, removeBlock, freeTimes, adminBook } from './phone.js';
-import { handleYemot } from './yemot.js';
+import { handleYemot, findTenant } from './yemot.js';
+import { handleRegYemot, exitTo } from './registration/reg_yemot.js';
+import { getRegSettings, updateRegSettings, regSettings } from './registration/reg_settings.js';
+import { listRegistrations, createRegistration, updateRegistration, deleteRegistration, listParents, createParent, updateParent, deleteParent, deleteParents, importParents, regCalls } from './registration/reg_api.js';
 
 const API_VERSION = '2.0.0';
 const BASE = '/asifa';
@@ -48,6 +60,14 @@ const FILES = {
     '/client-admin.js': [clientAdminJs, JS],
     '/client-bookings.js': [clientBookingsJs, JS],
     '/client-phone.js': [clientPhoneJs, JS]
+};
+const REG_FILES = {
+    '/reg.css': [regCss, CSS],
+    '/client-reg-app.js': [regAppJs, JS],
+    '/client-reg-list.js': [regListJs, JS],
+    '/client-reg-form.js': [regFormJs, JS],
+    '/client-reg-parents.js': [regParentsJs, JS],
+    '/client-reg-settings.js': [regSettingsJs, JS]
 };
 
 // [שיטה, נתיב, פעולה(request, env, ctx, params, url)] — כולם דורשים כניסה
@@ -100,7 +120,22 @@ const ROUTES = [
 
     ['GET', /^\/phone-settings$/, (r, e, c) => getPhoneSettings(e, c)],
     ['PUT', /^\/phone-settings$/, (r, e, c) => updatePhoneSettings(r, e, c)],
-    ['GET', /^\/calls$/, (r, e, c) => callLog(e, c)]
+    ['GET', /^\/calls$/, (r, e, c) => callLog(e, c)],
+
+    // רישום לפעוטון / גן (registration/)
+    ['GET', /^\/registration$/, (r, e, c) => listRegistrations(e, c)],
+    ['POST', /^\/registration$/, (r, e, c) => createRegistration(r, e, c)],
+    ['GET', /^\/registration\/settings$/, (r, e, c) => getRegSettings(e, c)],
+    ['PUT', /^\/registration\/settings$/, (r, e, c) => updateRegSettings(r, e, c)],
+    ['GET', /^\/registration\/calls$/, (r, e, c) => regCalls(e, c)],
+    ['GET', /^\/registration\/parents$/, (r, e, c) => listParents(e, c)],
+    ['POST', /^\/registration\/parents$/, (r, e, c) => createParent(r, e, c)],
+    ['POST', /^\/registration\/parents\/import$/, (r, e, c) => importParents(r, e, c)],
+    ['POST', /^\/registration\/parents\/delete$/, (r, e, c) => deleteParents(r, e, c)],
+    ['PUT', /^\/registration\/parents\/(\d+)$/, (r, e, c, p) => updateParent(r, e, c, +p[1])],
+    ['DELETE', /^\/registration\/parents\/(\d+)$/, (r, e, c, p) => deleteParent(e, c, +p[1])],
+    ['PUT', /^\/registration\/(\d+)$/, (r, e, c, p) => updateRegistration(r, e, c, +p[1])],
+    ['DELETE', /^\/registration\/(\d+)$/, (r, e, c, p) => deleteRegistration(e, c, +p[1])]
 ];
 
 async function handleApi(request, env, path, url) {
@@ -121,16 +156,19 @@ async function handleApi(request, env, path, url) {
 }
 
 export default {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
         const url = new URL(request.url);
         let path = url.pathname;
         if (path === BASE) return Response.redirect(`${url.origin}${BASE}/`, 301);
         if (!path.startsWith(`${BASE}/`)) return new Response('Not found', { status: 404 });
         path = path.slice(BASE.length);
 
-        // שלוחת ימות המשיח: /asifa/api/yemot/<מזהה מוסד>  (טקסט, בלי כניסה)
-        const ym = /^\/api\/yemot(?:\/(\d+))?\/?$/.exec(path);
+        // שלוחות ימות המשיח (טקסט, בלי כניסה):
+        //   /asifa/api/yemot/<מזהה מוסד>      קו אסיפת ההורים
+        //   /asifa/api/reg-yemot/<מזהה מוסד>  קו הרישום לפעוטון / גן
+        const ym = /^\/api\/(yemot|reg-yemot)(?:\/(\d+))?\/?$/.exec(path);
         if (ym) {
+            const reg = ym[1] === 'reg-yemot';
             try {
                 await ensureSchema(env);
                 if (request.method === 'POST') {
@@ -139,11 +177,26 @@ export default {
                         for (const [k, v] of form.entries()) if (!url.searchParams.has(k)) url.searchParams.append(k, String(v));
                     } catch (e) { /* גוף ריק */ }
                 }
-                return await handleYemot(url, env, ym[1]);
+                return reg ? await handleRegYemot(url, env, ym[2], ctx) : await handleYemot(url, env, ym[2]);
             } catch (e) {
-                console.error('yemot', e && e.stack || e);
+                console.error(ym[1], e && e.stack || e);
+                if (reg) {
+                    // בקו הרישום אין הקראה ממוחשבת — בתקלה עוברים לשלוחת היציאה
+                    let folder = '/3';
+                    try { const t = await findTenant(env, url, ym[2]); if (t) folder = regSettings(t).exit_folder; } catch (er) { /* ignore */ }
+                    return exitTo(folder);
+                }
                 return new Response('id_list_message=t-אירעה תקלה זמנית במערכת נסו שוב מאוחר יותר&go_to_folder=hangup', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
             }
+        }
+
+        // ממשק הרישום: /asifa/registration/
+        if (path === '/registration') return Response.redirect(`${url.origin}${BASE}/registration/`, 301);
+        if (path.startsWith('/registration/')) {
+            const f = REG_FILES[path.slice('/registration'.length)];
+            const body = f ? f[0] : regIndexHtml;
+            const type = f ? f[1] : 'text/html';
+            return new Response(body, { headers: { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-cache' } });
         }
 
         if (path === '/api' || path.startsWith('/api/')) {

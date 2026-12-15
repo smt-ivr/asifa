@@ -20,7 +20,15 @@ dashboard.js       לוח בקרה
 migrate.js         טבלאות המערכת המשותפות (migrations/)
 time.js            זמן ישראל
 client/            האתר (index.html, styles.css, login.css, mobile.css, client-*.js)
+registration/      רישום טלפוני לפעוטון / גן — שרת (reg_*.js) וממשק נפרד (registration/client/)
 ```
+
+## רישום לפעוטון / גן
+
+- ממשק: `https://smti.uk/asifa/registration/` (אותה כניסה כמו האתר הראשי)
+- שלוחה בימות: `type=api`, `api_link=https://smti.uk/asifa/api/reg-yemot/<מזהה מוסד>`, `api_say_tts=no`
+- כל ההנחיות מקבצי שמע מוקלטים; הקבצים, השלבים, המסלולים, שנות הלידה וההגבלות — במסך "הגדרות רישום"
+- טבלאות המוסד: `t{id}_registrations` (נרשמים), `t{id}_reg_parents` (טלפונים מורשים, ייבוא מאקסל)
 
 ## מסד הנתונים
 

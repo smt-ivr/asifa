@@ -82,7 +82,7 @@ const kidLabel = k => `${k.first_name}${k.class_name ? ` מ${spokenClass(k.class
 const teacherOf = k => (k.teacher_name ? `אצל המלמד ${k.teacher_name}` : '');
 
 // ---------- נתונים ----------
-async function findTenant(env, url, pathId) {
+export async function findTenant(env, url, pathId) {
     const byId = async id => (id ? env.DB.prepare('SELECT * FROM tenants WHERE id = ? AND active = 1').bind(id).first() : null);
     let t = await byId(parseInt(pathId, 10)) || await byId(parseInt(url.searchParams.get('tenant') || '', 10));
     for (const k of ['ApiRealDID', 'ApiDID']) {

@@ -25,7 +25,9 @@ export const tables = tenantId => {
         bookings: `${p}bookings`,
         slots: `${p}booking_slots`,
         absences: `${p}absences`,
-        calls: `${p}call_log`
+        calls: `${p}call_log`,
+        registrations: `${p}registrations`,
+        regParents: `${p}reg_parents`
     };
 };
 
@@ -133,6 +135,39 @@ const VERSIONS = [
         `ALTER TABLE ${t.meetings} ADD COLUMN capacity_mode TEXT NOT NULL DEFAULT 'auto'`,
         `ALTER TABLE ${t.meetings} ADD COLUMN capacity_margin INTEGER NOT NULL DEFAULT 1`
     ]
+    ,
+    // גרסה 4 — רישום טלפוני לפעוטון / גן (registration/): הנרשמים, ורשימת הטלפונים המורשים
+    t => [
+        `CREATE TABLE IF NOT EXISTS ${t.registrations} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            status TEXT NOT NULL DEFAULT 'registered',
+            phone TEXT,
+            parent_name TEXT,
+            track TEXT,
+            track_year TEXT,
+            id_number TEXT,
+            heb_year INTEGER,
+            heb_month INTEGER,
+            heb_day INTEGER,
+            greg_date TEXT,
+            child_name TEXT,
+            recording TEXT,
+            source TEXT NOT NULL,
+            call_id TEXT,
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )`,
+        `CREATE INDEX IF NOT EXISTS ${t.registrations}_idnum ON ${t.registrations}(id_number)`,
+        `CREATE INDEX IF NOT EXISTS ${t.registrations}_phone ON ${t.registrations}(phone)`,
+        `CREATE TABLE IF NOT EXISTS ${t.regParents} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            phone TEXT NOT NULL UNIQUE,
+            name TEXT,
+            notes TEXT,
+            created_at TEXT NOT NULL
+        )`
+    ]
 ];
 
 export const LATEST = VERSIONS.length;
@@ -155,7 +190,7 @@ export async function dropTenantTables(env, tenantId) {
     const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ?").bind(`${p}%`).all();
     const names = results.map(r => r.name).filter(n => n.startsWith(p) && /^t\d+_[a-z_]+$/.test(n));
     // סדר: קודם טבלאות שתלויות באחרות
-    const order = ['booking_slots', 'bookings', 'absences', 'call_log', 'meeting_classes', 'meetings', 'student_phones', 'students', 'classes'];
+    const order = ['registrations', 'reg_parents', 'booking_slots', 'bookings', 'absences', 'call_log', 'meeting_classes', 'meetings', 'student_phones', 'students', 'classes'];
     names.sort((a, b) => order.indexOf(a.slice(p.length)) - order.indexOf(b.slice(p.length)));
     if (names.length) await env.DB.batch(names.map(n => env.DB.prepare(`DROP TABLE IF EXISTS ${n}`)));
 }

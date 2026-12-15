@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>רישום לפעוטון ולגן</title>
+    <link rel="icon" type="image/png" href="https://smt-tel-manager.netlify.app/smt.png">
+    <link rel="stylesheet" href="/asifa/styles.css">
+    <link rel="stylesheet" href="/asifa/login.css">
+    <link rel="stylesheet" href="/asifa/registration/reg.css">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
+    <!-- כניסה שמורה (משותפת עם אתר אסיפת ההורים): מסך הכניסה לא מוצג בכלל -->
+    <script>
+        try { if (localStorage.getItem('asifa_token') && localStorage.getItem('asifa_user')) document.write('<style id="noFlickerStyle">#auth-overlay { display: none !important; }</style>'); } catch (e) {}
+    </script>
+</head>
+<body class="reg-body">
+    <!-- מסך כניסה — העיצוב ב-login.css, ההתנהגות ב-client-login.js -->
+    <div id="auth-overlay" class="lg-overlay">
+        <div class="lg-card" role="dialog" aria-labelledby="lgTitle">
+            <aside class="lg-brand">
+                <div class="lg-brand-top">
+                    <div class="lg-logo"><img src="https://smt-tel-manager.netlify.app/smt.png" alt="" draggable="false"></div>
+                    <div>
+                        <div class="lg-brand-name">רישום לפעוטון ולגן</div>
+                        <div class="lg-brand-sub">רישום טלפוני של ההורים וניהול הנרשמים</div>
+                    </div>
+                </div>
+                <ul class="lg-features">
+                    <li><i class="fas fa-phone-alt"></i><span>ההורים נרשמים בטלפון, בהנחיות מוקלטות</span></li>
+                    <li><i class="fas fa-list-check"></i><span>טבלת נרשמים עם חיפוש, סינון, עריכה וייצוא</span></li>
+                    <li><i class="fas fa-user-check"></i><span>רשימת הורים מורשים מקובץ אקסל</span></li>
+                </ul>
+                <div class="lg-brand-foot">פותח ע"י שימי טרייטל</div>
+            </aside>
+
+            <section class="lg-form">
+                <div class="lg-mobile-logo"><img src="https://smt-tel-manager.netlify.app/smt.png" alt="" draggable="false"></div>
+                <h1 id="lgTitle">כניסה למערכת</h1>
+                <p id="authMessage" class="lg-status"><i class="fas fa-spinner fa-spin"></i>בודק הרשאת IP...</p>
+
+                <form id="loginForm" autocomplete="on">
+                    <label class="lg-label" for="usernameInput">שם משתמש</label>
+                    <div class="lg-field">
+                        <i class="fas fa-user lg-field-ico"></i>
+                        <input type="text" id="usernameInput" class="lg-input" autocomplete="username" spellcheck="false" dir="auto">
+                    </div>
+                    <label class="lg-label" for="passwordInput">סיסמה</label>
+                    <div class="lg-field">
+                        <i class="fas fa-lock lg-field-ico"></i>
+                        <input type="password" id="passwordInput" class="lg-input" autocomplete="current-password" spellcheck="false" dir="ltr">
+                        <button type="button" class="lg-eye" id="lgEye" aria-label="הצגת סיסמה" tabindex="-1"><i class="fas fa-eye"></i></button>
+                    </div>
+                    <div class="lg-caps hidden" id="lgCaps"><i class="fas fa-arrow-alt-circle-up"></i> Caps Lock פעיל</div>
+                    <button id="loginBtn" class="lg-btn" type="submit"><span>כניסה</span><i class="fas fa-arrow-left"></i></button>
+                </form>
+
+                <div class="lg-or hidden" id="googleOr"><span>או</span></div>
+                <div id="googleSlot" class="google-slot hidden"></div>
+
+                <div id="loginError" class="lg-error hidden" role="alert"><i class="fas fa-exclamation-circle"></i> <span id="loginErrorText"></span></div>
+                <div class="lg-secure"><i class="fas fa-shield-alt"></i> החיבור מאובטח · כל ניסיון כניסה נרשם במערכת</div>
+            </section>
+        </div>
+    </div>
+
+    <div class="reg-app hidden" id="mainContainer">
+        <header class="reg-header">
+            <div class="reg-brand">
+                <img src="https://smt-tel-manager.netlify.app/smt.png" alt="" draggable="false">
+                <div>
+                    <div class="reg-brand-name">רישום לפעוטון ולגן</div>
+                    <div class="reg-brand-sub" id="tenantName"></div>
+                </div>
+            </div>
+            <nav class="reg-tabs" id="tabs"></nav>
+            <div class="reg-user" id="userBox"></div>
+        </header>
+        <main class="reg-main"><div id="view"></div></main>
+    </div>
+
+    <script type="module" src="/asifa/registration/client-reg-app.js"></script>
+</body>
+</html>
