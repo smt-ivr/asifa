@@ -10,30 +10,33 @@ import { getConfig } from '../settings.js';
 import { validEmail, normalizeEmail } from '../mail.js';
 import { isLeapYear, parseHebYear } from './reg_hebrew.js';
 
-// קבצי השמע: [מפתח, ברירת מחדל, תיאור, הסבר]. ערך ריק = לא מושמע כלום.
-// שם קובץ רגיל (050) מושמע מתיקיית הבסיס; ערך עם קידומת (m-1000, f-/9/x, t-...) נשלח כפי שהוא.
+// קבצי השמע: [מפתח, שם קבוע בימות, תיאור, הסבר]. השם קבוע ואינו נבחר — מעלים את ההקלטה מהממשק.
+// שלב מושמע רק אם הקובץ שלו הועלה (settings.audio[key] = true). השם נשמר בימות כ-<שם>.wav
 export const FILES = [
-    ['welcome', '', 'פתיחה נפרדת', 'לפני השאלה הראשונה. ריק כשהפתיחה כלולה בקובץ הזכאות'],
-    ['q_eligible', '1', 'פתיחה + בדיקת זכאות', '1 = יש ילד לרשום, 2 = אין'],
-    ['not_needed', '2', 'אין ילד לרשום', 'אחרי הקשת 2 בזכאות, לפני היציאה'],
-    ['intro', '4', 'הודעת הקדמה', 'לפני בחירת המסלול'],
-    ['q_track', '3', 'בחירת מסלול', '1 / 2'],
-    ['q_id', '5', 'ת"ז של הילד', '8–9 ספרות וסולמית'],
-    ['q_year', '14', 'שנת לידה — ספרה אחת', 'לפי טבלת המיפוי'],
-    ['q_year4', '6', 'שנת לידה — 4 ספרות', 'למשל 5784 וסולמית'],
-    ['q_month', '9', 'חודש — שנה רגילה', '1–12'],
-    ['q_month_leap', '8', 'חודש — שנה מעוברת', '1–5, 61, 62, 7–12'],
-    ['q_day', '7', 'יום בחודש העברי', '1–30 וסולמית'],
-    ['q_greg', '10', 'תאריך לועזי', '8 ספרות'],
-    ['q_name', '11', 'אמירת שם הילד', 'הקלטה + תמלול'],
-    ['confirm', '', 'אישור סופי', '1 = אישור, 2 = התחלה מחדש'],
-    ['success', '12', 'נרשמתם בהצלחה', 'לפני היציאה'],
-    ['already', '13', 'כבר נרשמתם', 'כשההורה הגיע למספר הרישומים המותר'],
-    ['not_listed', '15', 'לא רשומים במערכת', 'המספר אינו ברשימת המורשים'],
-    ['dup_id', 'M1859', 'ת"ז כבר רשומה', ''],
-    ['invalid', '', 'הקשה לא תקינה', 'לפני חזרה על שאלה (ת"ז / תאריך / יום ...)'],
-    ['closed', '', 'ההרשמה סגורה', 'כשההרשמה סגורה']
+    ['welcome', 'welcome', 'פתיחה נפרדת', 'לפני השאלה הראשונה. לא צריך כשהפתיחה כלולה בהקלטת הזכאות'],
+    ['q_eligible', 'eligible', 'פתיחה + בדיקת זכאות', '1 = יש ילד לרשום, 2 = אין'],
+    ['not_needed', 'noneed', 'אין ילד לרשום', 'אחרי הקשת 2 בזכאות, לפני היציאה'],
+    ['intro', 'intro', 'הודעת הקדמה', 'לפני בחירת המסלול'],
+    ['q_track', 'track', 'בחירת מסלול', '1 / 2'],
+    ['q_id', 'idnum', 'ת"ז של הילד', '8–9 ספרות וסולמית'],
+    ['q_year', 'year', 'שנת לידה — ספרה אחת', 'לפי טבלת המיפוי'],
+    ['q_year4', 'yearfour', 'שנת לידה — 4 ספרות', 'למשל 5784 וסולמית'],
+    ['q_month', 'month', 'חודש — שנה רגילה', '1–12'],
+    ['q_month_leap', 'monthleap', 'חודש — שנה מעוברת', '1–5, 61, 62, 7–12'],
+    ['q_day', 'day', 'יום בחודש העברי', '1–30 וסולמית'],
+    ['q_greg', 'greg', 'תאריך לועזי', '8 ספרות'],
+    ['q_name', 'childname', 'אמירת שם הילד', 'הקלטה + תמלול'],
+    ['confirm', 'confirm', 'אישור סופי', '1 = אישור, 2 = התחלה מחדש'],
+    ['success', 'success', 'נרשמתם בהצלחה', 'לפני היציאה'],
+    ['already', 'already', 'כבר נרשמתם', 'כשההורה הגיע למספר הרישומים המותר'],
+    ['not_listed', 'notlisted', 'לא רשומים במערכת', 'המספר אינו ברשימת המורשים'],
+    ['dup_id', 'dupid', 'ת"ז כבר רשומה', ''],
+    ['invalid', 'invalid', 'הקשה לא תקינה', 'לפני חזרה על שאלה (ת"ז / תאריך / יום ...)'],
+    ['closed', 'closed', 'ההרשמה סגורה', 'כשההרשמה סגורה']
 ];
+
+// מה מושמע בכל שלב: "f-<תיקייה>/<שם>" לקבצים שהועלו, ריק לשאר
+export const playable = s => Object.fromEntries(FILES.map(([k, name]) => [k, s.audio && s.audio[k] ? name : '']));
 
 // שלבים שאפשר לכבות
 export const STEPS = [
@@ -70,7 +73,7 @@ export function defaultSettings() {
         voice_silence: 3,
         voice_max: 30,
         notify_emails: [],
-        files: Object.fromEntries(FILES.map(([k, v]) => [k, v]))
+        audio: {}                                                   // אילו קבצים הועלו: { key: true }
     };
 }
 
@@ -83,7 +86,7 @@ export function regSettings(tenant) {
         ...d, ...s,
         steps: { ...d.steps, ...(s.steps || {}) },
         tracks: { pre: { ...d.tracks.pre, ...tr.pre }, gan: { ...d.tracks.gan, ...tr.gan } },
-        files: { ...d.files, ...(s.files || {}) }
+        audio: { ...(s.audio || {}) }
     };
 }
 
@@ -95,11 +98,11 @@ export async function regApiUrl(env, tenantId) {
 export async function getRegSettings(env, ctx) {
     requireTenant(ctx);
     const url = await regApiUrl(env, ctx.tenant.id);
-    const { yemot_token, ...settings } = regSettings(ctx.tenant);
+    const { yemot_token, files: _old, ...settings } = regSettings(ctx.tenant);
     return {
         settings: { ...settings, token_set: !!yemot_token, token_hint: yemot_token ? `••••${yemot_token.slice(-4)}` : '' },
         defaults: (({ yemot_token: _t, ...d }) => d)(defaultSettings()),
-        files: FILES.map(([key, def, label, hint]) => ({ key, def, label, hint })),
+        files: FILES.map(([key, name, label, hint]) => ({ key, name, label, hint })),
         steps: STEPS.map(([key, label, hint]) => ({ key, label, hint })),
         api_url: url, ext_ini: `type=api\napi_link=${url}\napi_say_tts=no`
     };
@@ -173,17 +176,14 @@ export async function updateRegSettings(request, env, ctx) {
         if (bad) throw badRequest(`כתובת מייל לא תקינה: ${bad}`);
         s.notify_emails = [...new Set(list)].slice(0, 10);
     }
-    if (body.files && typeof body.files === 'object') {
-        for (const [k] of FILES) {
-            if (body.files[k] === undefined) continue;
-            const v = str(body.files[k], 80).replace(/\s/g, '');
-            if (v && !/^[\w./:-]+$/.test(v)) throw badRequest(`שם קובץ לא תקין: ${v}`);
-            s.files[k] = v;
-        }
-    }
-    if (s.steps.confirm && !s.files.confirm) throw badRequest('הופעל שלב "אישור סופי" — יש להגדיר את קובץ האישור');
-    const json = JSON.stringify(s);
-    await env.DB.prepare('UPDATE tenants SET registration_settings = ? WHERE id = ?').bind(json, ctx.tenant.id).run();
-    ctx.tenant.registration_settings = json;
+    if (s.steps.confirm && !s.audio.confirm) throw badRequest('הופעל שלב "אישור סופי" — יש להעלות קודם את הקלטת האישור');
+    await saveRegSettings(env, ctx.tenant, s);
     return getRegSettings(env, ctx);
+}
+
+export async function saveRegSettings(env, tenant, s) {
+    const { files: _old, ...clean } = s;
+    const json = JSON.stringify(clean);
+    await env.DB.prepare('UPDATE tenants SET registration_settings = ? WHERE id = ?').bind(json, tenant.id).run();
+    tenant.registration_settings = json;
 }

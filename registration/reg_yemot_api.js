@@ -9,7 +9,7 @@
 // ============================================================
 import { ApiError, badRequest, readJson, str } from '../http.js';
 import { requireTenant } from '../auth.js';
-import { regSettings, FILES } from './reg_settings.js';
+import { regSettings, saveRegSettings, FILES } from './reg_settings.js';
 
 const YM = 'https://www.call2all.co.il/ym/api/';
 const MAX_UPLOAD = 15 * 1024 * 1024;
@@ -51,7 +51,7 @@ async function listDir(token, folder) {
     return (d.files || []).filter(f => f && f.exists !== false);
 }
 
-// מצב הקבצים: לכל קובץ שמוגדר בהגדרות — קיים בימות או חסר
+// מצב הקבצים: לכל שלב — האם הקובץ הקבוע שלו קיים בימות. מסנכרן את settings.audio לפי מה שקיים בפועל
 export async function audioStatus(env, ctx) {
     const { s, token } = tokenOf(ctx);
     const folder = audioFolder(s);
@@ -59,15 +59,14 @@ export async function audioStatus(env, ctx) {
     let files = [];
     try { files = await listDir(token, folder); } catch (e) { if (e.code !== 'yemot_error') throw e; }
     const byName = new Map(files.map(f => [String(f.name).replace(/\.[^.]+$/, '').toLowerCase(), f]));
-    return {
-        folder,
-        files: FILES.map(([key, , label]) => {
-            const name = s.files[key] || '';
-            const external = /^[a-z]+-/i.test(name);   // m-1000 וכד' — לא קובץ בתיקייה
-            const f = name && !external ? byName.get(name.toLowerCase()) : null;
-            return { key, label, name, external, exists: !!f, duration: f ? f.durationStr || null : null, mtime: f ? f.mtime || null : null, what: f ? f.what : null };
-        })
-    };
+    const audio = {};
+    const out = FILES.map(([key, name, label]) => {
+        const f = byName.get(name) || null;
+        if (f) audio[key] = true;
+        return { key, label, name, exists: !!f, duration: f ? f.durationStr || null : null, mtime: f ? f.mtime || null : null, what: f ? f.what : null };
+    });
+    if (JSON.stringify(audio) !== JSON.stringify(s.audio || {})) await saveRegSettings(env, ctx.tenant, { ...s, audio });
+    return { folder, files: out };
 }
 
 export async function uploadAudio(request, env, ctx) {
@@ -76,10 +75,9 @@ export async function uploadAudio(request, env, ctx) {
     if (!folder) throw badRequest('יש להגדיר את נתיב שלוחת הרישום בימות (או תיקיית קבצים) במסך ההגדרות');
     const body = await readJson(request);
     const key = str(body.key, 40);
-    if (!FILES.some(([k]) => k === key)) throw badRequest('קובץ לא מוכר');
-    const name = s.files[key];
-    if (!name) throw badRequest('לא הוגדר שם קובץ לשלב הזה — הזינו שם ושמרו את ההגדרות לפני ההעלאה');
-    if (/^[a-z]+-/i.test(name)) throw badRequest('לשלב הזה מוגדרת הודעת מערכת, לא קובץ להעלאה');
+    const entry = FILES.find(([k]) => k === key);
+    if (!entry) throw badRequest('קובץ לא מוכר');
+    const name = entry[1];
     let bytes;
     try { bytes = Uint8Array.from(atob(String(body.data || '')), c => c.charCodeAt(0)); } catch (e) { throw badRequest('הקובץ לא התקבל כראוי'); }
     if (!bytes.length) throw badRequest('הקובץ ריק');
@@ -91,7 +89,20 @@ export async function uploadAudio(request, env, ctx) {
     form.append('convertAudio', '1');
     form.append('file', new Blob([bytes]), `${name}.${ext.toLowerCase()}`);
     const d = await ym('UploadFile', {}, { method: 'POST', body: form });
+    await saveRegSettings(env, ctx.tenant, { ...s, audio: { ...(s.audio || {}), [key]: true } });
     return { uploaded: true, key, path: d.path || `${folder}/${name}.wav` };
+}
+
+// הפסקת השמעה של שלב (הקובץ נשאר בימות; "בדיקה מול ימות" תחזיר אותו אם הוא קיים)
+export async function disableAudio(env, ctx, key) {
+    requireTenant(ctx);
+    const s = regSettings(ctx.tenant);
+    if (!FILES.some(([k]) => k === key)) throw badRequest('קובץ לא מוכר');
+    if (key === 'confirm' && s.steps.confirm) throw badRequest('שלב "אישור סופי" פעיל — כבו אותו קודם');
+    const audio = { ...(s.audio || {}) };
+    delete audio[key];
+    await saveRegSettings(env, ctx.tenant, { ...s, audio });
+    return { disabled: key };
 }
 
 // השמעה דרך השרת (הטוקן לא יוצא לדפדפן). רק קבצים מתיקיית הקבצים או מתיקיית ההקלטות

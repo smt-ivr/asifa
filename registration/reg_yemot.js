@@ -24,7 +24,7 @@ import { ensureTenantSchema } from '../tenant_schema.js';
 import { normalizePhone } from '../students.js';
 import { findTenant } from '../yemot.js';
 import { getLocalTime } from '../time.js';
-import { regSettings } from './reg_settings.js';
+import { regSettings, playable } from './reg_settings.js';
 import { findParent, parentRegCount, idTaken, insertRegistration, logCall } from './reg_db.js';
 import { sendRegMail } from './reg_mail.js';
 import { isLeapYear, validMonth, monthCodes, maxDay, validIsraeliId, normalizeId, parseDDMMYYYY } from './reg_hebrew.js';
@@ -66,7 +66,7 @@ export async function handleRegYemot(url, env, pathId, ctx) {
     if (!tenant) return text('go_to_folder=hangup');
     await ensureTenantSchema(env, tenant);
     const s = regSettings(tenant);
-    const f = s.files;
+    const f = playable(s);
     const play = player(s.files_base);
     const playAll = list => list.map(play).filter(Boolean).join('.');
     const out = (...files) => exitTo(s.exit_folder, playAll(files));

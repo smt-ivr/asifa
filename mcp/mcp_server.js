@@ -73,9 +73,9 @@ const TOOLS = [
     ['registration_delete', 'מחיקת רישום (משחררת את הת"ז לרישום מחדש). לשאול את המשתמש לפני', obj({ ...TENANT, id: { type: 'integer' } }, ['id']), DEL,
         (env, ctx, a) => deleteRegistration(env, ctx, a.id)],
 
-    ['registration_settings_get', 'הגדרות הרישום: קבצי שמע, שלבים, מסלולים, שנות לידה, הגבלות, שלוחת יציאה, מיילים', obj(TENANT), RO,
+    ['registration_settings_get', 'הגדרות הרישום: אילו הקלטות הועלו (audio), שלבים, מסלולים, שנות לידה, הגבלות, שלוחת יציאה, מיילים', obj(TENANT), RO,
         async (env, ctx) => { const d = await getRegSettings(env, ctx); return { settings: d.settings, files: d.files, steps: d.steps, ext_ini: d.ext_ini }; }],
-    ['registration_settings_update', 'עדכון הגדרות הרישום. שולחים רק את מה שמשתנה, באותו מבנה שמחזיר registration_settings_get (למשל {"enabled": true} או {"files": {"q_id": "5"}})',
+    ['registration_settings_update', 'עדכון הגדרות הרישום. שולחים רק את מה שמשתנה, באותו מבנה שמחזיר registration_settings_get (למשל {"enabled": true}). קבצי השמע מועלים מהממשק בלבד',
         { type: 'object', properties: { ...TENANT, changes: { type: 'object', description: 'השדות לשינוי', additionalProperties: true } }, required: ['changes'] }, WRITE,
         async (env, ctx, a) => { const d = await updateRegSettings(req(a.changes || {}), env, ctx); return d.settings; }],
 

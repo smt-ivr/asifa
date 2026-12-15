@@ -44,7 +44,7 @@ import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, 
 import { handleYemot, findTenant } from './yemot.js';
 import { handleRegYemot, exitTo } from './registration/reg_yemot.js';
 import { getRegSettings, updateRegSettings, regSettings } from './registration/reg_settings.js';
-import { audioStatus, uploadAudio, playAudio, listRecordings } from './registration/reg_yemot_api.js';
+import { audioStatus, uploadAudio, disableAudio, playAudio, listRecordings } from './registration/reg_yemot_api.js';
 import { handleMcp } from './mcp/mcp_server.js';
 import { listMcpKeys, createMcpKey, deleteMcpKey } from './mcp/mcp_keys.js';
 import { handleOauthPublic, authServer, protectedResource, register as oauthRegister, token as oauthToken, checkAuthorize, approve as oauthApprove, createManualClient } from './mcp/mcp_oauth.js';
@@ -145,6 +145,7 @@ const ROUTES = [
     ['GET', /^\/registration\/calls$/, (r, e, c) => regCalls(e, c)],
     ['GET', /^\/registration\/audio$/, (r, e, c) => audioStatus(e, c)],
     ['POST', /^\/registration\/audio\/upload$/, (r, e, c) => uploadAudio(r, e, c)],
+    ['DELETE', /^\/registration\/audio\/(\w+)$/, (r, e, c, p) => disableAudio(e, c, p[1])],
     ['GET', /^\/registration\/audio\/play$/, (r, e, c, p, u) => playAudio(e, c, u)],
     ['GET', /^\/registration\/recordings$/, (r, e, c) => listRecordings(e, c)],
     ['GET', /^\/registration\/parents$/, (r, e, c) => listParents(e, c)],
