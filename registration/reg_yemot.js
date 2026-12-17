@@ -57,7 +57,6 @@ function answers(steps, first) {
     return a;
 }
 
-const nameOf = v => (v && v !== 'None' && !/^Digits-/.test(v) ? v.slice(0, 120) : '');
 
 export async function handleRegYemot(url, env, pathId, ctx) {
     if (url.searchParams.get('hangup') === 'yes') return text('');
@@ -83,9 +82,12 @@ export async function handleRegYemot(url, env, pathId, ctx) {
     // read להקשה: שם, ערך קיים, מקס, מינ, המתנה, השמעה, חסימת *, חסימת 0, החלפה, מקשים מותרים, חזרות, ריק, ערך ריק, מקלדת, אישור
     const keys = (stage, tries, files, { max = 1, min = 1, allowed = '' } = {}) =>
         text(`read=${playAll(files)}=r${n}_${stage}_${tries},,${max},${min},${TIMEOUT},${s.confirm_each ? 'Digits' : 'No'},yes,,,${allowed},2,,,,${s.confirm_each ? '' : 'no'}`);   // אישור: ימות משמיעה את ההקשה ושואלת 1 לאישור / 2 להקשה מחדש
-    // read להקלטה עם תמלול: שם, ערך קיים, voice, שפה, חסימת הקשות, מקס ספרות, מנוע הקלטה, שקט לסיום, אורך מקסימלי
+    // שם הילד — הקלטה רגילה (בלי תמלול ובלי אישור בטלפון). השרת קובע את שם הקובץ, כדי שהממשק ישמיע בדיוק אותו:
+    // read=...=שם,,record,<תיקייה>,<שם קובץ>,no (סולמית = סיום מיידי),yes (שמירה גם בניתוק),no,1 (מינימום שניות),<מקסימום>
+    const recFolder = '/' + String(s.files_base || s.ext_path || '').replace(/^\/+|\/+$/g, '');
+    const recFile = stepN => `child${String(callId || phone || 'x').replace(/[^a-z0-9]/gi, '').slice(0, 12)}n${stepN}`;
     const voice = (tries, files) =>
-        text(`read=${playAll(files)}=r${n}_nm_${tries},,voice,${s.voice_lang || ''},no,,record,${s.voice_silence || 3},${s.voice_max || 30}`);
+        text(`read=${playAll(files)}=r${n}_nm_${tries},,record,${recFolder === '/' ? '' : recFolder},${recFolder === '/' ? '' : recFile(n)},no,yes,no,1,${s.voice_max || 30}`);
 
     const tries = last ? last.tries + 1 : 0;
     const tooMany = () => tries >= s.max_tries;
@@ -137,6 +139,13 @@ export async function handleRegYemot(url, env, pathId, ctx) {
         return s.birth_years[parseInt(a.yr, 10)] || null;
     };
 
+    // נתיב ההקלטה של השם בסבב הנוכחי (השאלה האחרונה מסוג nm)
+    function recordingPath() {
+        const st = [...steps].reverse().find(x => x.stage === 'nm');
+        if (!st || recFolder === '/' || !st.value || st.value === 'None') return null;
+        return `ivr2:${recFolder}/${recFile(st.n)}.wav`;
+    }
+
     async function save() {
         const y = yearOf();
         const track = a.tr === '2' ? 'gan' : 'pre';
@@ -145,7 +154,7 @@ export async function handleRegYemot(url, env, pathId, ctx) {
             track, track_year: s.tracks[track].year || null,
             id_number: normalizeId(a.id),
             heb_year: y ? y.year : null, heb_month: parseInt(a.mo, 10) || null, heb_day: parseInt(a.dy, 10) || null,
-            greg_date: s.steps.greg ? parseDDMMYYYY(a.gd) : null, child_name: s.steps.name ? (nameOf(a.nm) || null) : null,
+            greg_date: s.steps.greg ? parseDDMMYYYY(a.gd) : null, child_name: null, recording: s.steps.name ? recordingPath() : null,
             source: 'phone', call_id: callId, created_at: getLocalTime()
         };
         // בדיקה אחרונה (כל השלבים כבר נבדקו, אבל הבקשה מגיעה מבחוץ)
@@ -217,7 +226,7 @@ export async function handleRegYemot(url, env, pathId, ctx) {
         }
 
         case 'nm':
-            if (!nameOf(v) && !tooMany()) return askName(tries, [f.invalid]);
+            if ((!v || v === 'None') && !tooMany()) return askName(tries, [f.invalid]);
             return afterName();
 
         case 'cf':

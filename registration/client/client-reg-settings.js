@@ -131,15 +131,12 @@ export const SettingsView = {
                 </div>
 
                 <div class="card">
-                    <h3><i class="fas fa-bell"></i> התראות ותמלול</h3>
+                    <h3><i class="fas fa-bell"></i> התראות והקלטת השם</h3>
                     <label class="field" style="margin-top:8px"><span>מיילים לעדכון על כל רישום</span>
                         <textarea class="input ltr-input" id="emails" rows="2" placeholder="office@example.com">${esc((s.notify_emails || []).join(', '))}</textarea>
                         <small>אפשר כמה כתובות, מופרדות בפסיק. דורש הגדרת שליחת מיילים במערכת</small></label>
                     <div class="form-grid" style="margin-top:12px">
                         <label class="field"><span>אורך הקלטת השם (שניות)</span><input class="input" type="number" min="5" max="120" id="vMax" value="${s.voice_max}"></label>
-                        <label class="field"><span>שקט לסיום ההקלטה (שניות)</span><input class="input" type="number" min="1" max="15" id="vSilence" value="${s.voice_silence}"></label>
-                        <label class="field"><span>שפת התמלול</span><input class="input ltr-input" id="vLang" value="${esc(s.voice_lang)}" placeholder="ברירת המחדל של המערכת">
-                            <small>למשל he-IL, yi</small></label>
                     </div>
                 </div>
 
@@ -308,8 +305,6 @@ export const SettingsView = {
                 also_student_phones: $('#alsoStudents', el).checked,
                 notify_emails: $('#emails', el).value,
                 voice_max: $('#vMax', el).value,
-                voice_silence: $('#vSilence', el).value,
-                voice_lang: $('#vLang', el).value,
 
             };
             if (body.birth_years.some(y => !y.year)) return fail(new Error('יש שנת לידה לא תקינה בטבלה'));
