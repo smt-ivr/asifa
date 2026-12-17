@@ -3,7 +3,7 @@
 //
 //  ext.ini:   type=api
 //             api_link=https://smti.uk/asifa/api/reg-yemot/<מזהה מוסד>
-//             api_say_tts=no            (לא להקריא בחזרה את התמלול)
+//             api_say_tts=no  (לא להקריא את התמלול) · api_save_file=yes  (שמירת הקלטת השם ב-Trash/ApiVoice) · api_wait_answer_music_on_hold=yes
 //
 //  כל ההנחיות מושמעות מקבצי שמע מוקלטים — אין הקראה ממוחשבת בשום שלב.
 //  קבצים, שלבים פעילים, מסלולים, שנים, הגבלות ושלוחת היציאה — הכל ממסך ההגדרות.

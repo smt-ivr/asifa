@@ -104,7 +104,7 @@ export async function getRegSettings(env, ctx) {
         defaults: (({ yemot_token: _t, ...d }) => d)(defaultSettings()),
         files: FILES.map(([key, name, label, hint]) => ({ key, name, label, hint })),
         steps: STEPS.map(([key, label, hint]) => ({ key, label, hint })),
-        api_url: url, ext_ini: `type=api\napi_link=${url}\napi_say_tts=no`
+        api_url: url, ext_ini: `type=api\napi_link=${url}\napi_say_tts=no\napi_save_file=yes\napi_wait_answer_music_on_hold=yes`
     };
 }
 
