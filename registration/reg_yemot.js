@@ -25,7 +25,7 @@ import { normalizePhone } from '../students.js';
 import { findTenant } from '../yemot.js';
 import { getLocalTime } from '../time.js';
 import { regSettings, playable } from './reg_settings.js';
-import { findParent, parentRegCount, idTaken, insertRegistration, logCall } from './reg_db.js';
+import { findParent, parentRegCount, idTaken, insertRegistration, logCall, familyHasRecord, clearNotNeeded } from './reg_db.js';
 import { sendRegMail } from './reg_mail.js';
 import { isLeapYear, validMonth, monthCodes, maxDay, validIsraeliId, normalizeId, parseDDMMYYYY } from './reg_hebrew.js';
 
@@ -152,6 +152,7 @@ export async function handleRegYemot(url, env, pathId, ctx) {
         if (!validIsraeliId(a.id) || !y || !validMonth(row.heb_month, y.leap) || (s.steps.greg && !row.greg_date)) return out(f.invalid);
         if (s.block_dup_id && await idTaken(env, tenant.id, row.id_number)) return out(f.dup_id);
         await insertRegistration(env, tenant.id, row);
+        await clearNotNeeded(env, tenant.id, phone);
         await log('reg_saved', `${row.id_number} · ${track}`);
         if (ctx) ctx.waitUntil(sendRegMail(env, tenant, s, row));
         return out(f.success);
@@ -160,6 +161,11 @@ export async function handleRegYemot(url, env, pathId, ctx) {
     switch (last.stage) {
         case 'el': {
             if (v === '2') {
+                // נשמר פעם אחת בלבד למשפחה: הקשה חוזרת (או משפחה שכבר נרשמה) לא יוצרת שורה נוספת
+                if (await familyHasRecord(env, tenant.id, phone)) {
+                    await log('reg_not_needed', 'כבר קיים');
+                    return out(f.not_needed);
+                }
                 const row = { status: 'not_needed', phone, parent_name: parent.name || null, source: 'phone', call_id: callId, created_at: getLocalTime() };
                 await insertRegistration(env, tenant.id, row);
                 await log('reg_not_needed');
