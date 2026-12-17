@@ -57,7 +57,7 @@ export const SettingsView = {
                     <div class="code-box">${esc(d.ext_ini)}</div>
                     <button class="btn btn-sm btn-outline" id="sCopy" style="margin-top:8px"><i class="fas fa-copy"></i> העתקה</button>
                     <label class="field" style="margin-top:14px"><span>טוקן של ימות המשיח</span>
-                        <div class="token-line"><input class="input ltr-input" id="sToken" type="password" autocomplete="off" placeholder="${s.token_set ? `מוגדר ${esc(s.token_hint)} — להחלפה הקלידו חדש` : 'מספר מערכת:סיסמה, או מפתח API'}">
+                        <div class="token-line"><input class="input ltr-input masked" id="sToken" type="text" name="ym-key-field" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="${s.token_set ? `מוגדר ${esc(s.token_hint)} — להחלפה הקלידו חדש` : 'מספר מערכת:סיסמה, או מפתח API'}">
                             ${s.token_set ? '<button class="btn btn-sm btn-danger" id="sTokenClear" type="button">מחיקה</button>' : ''}</div>
                         <small>לצורך העלאת קבצי השמע והשמעת הקלטות השמות. נשמר בשרת בלבד ולא מוצג שוב</small></label>
                     <div class="form-grid" style="margin-top:10px">
@@ -124,7 +124,7 @@ export const SettingsView = {
                     </div>
                     <div style="margin-top:6px">
                         ${sw('blockDup', s.block_dup_id, 'חסימת ת"ז כפולה', 'ת"ז שכבר נרשמה לא תתקבל שוב (מחיקת הרישום משחררת אותה)')}
-                        ${sw('nnBlocks', s.not_needed_blocks, '"אין ילד לרשום" נספר כרישום', 'הורה שהקיש 2 לא יוכל להתקשר שוב ולהירשם')}
+                        ${sw('nnBlocks', s.not_needed_blocks, 'מי שהקיש "אין ילד לרשום" — לא יוכל להירשם אחר כך', 'דלוק = הקשה על 2 נחשבת כפעם האחת של המשפחה')}
                         ${sw('alsoStudents', s.also_student_phones, 'לזהות גם את הטלפונים של התלמידים הקיימים', 'בנוסף לרשימת ההורים המורשים')}
                     </div>
                 </div>
@@ -268,6 +268,8 @@ export const SettingsView = {
             };
         });
         loadAudio();
+        // הדפדפן לא ימלא כאן שם משתמש / סיסמה שמורים
+        $$('input, select, textarea', el).forEach(i => { i.setAttribute('autocomplete', 'off'); i.setAttribute('data-lpignore', 'true'); i.setAttribute('data-1p-ignore', 'true'); });
         const tClear = $('#sTokenClear', el);
         if (tClear) tClear.onclick = async () => {
             try { await put('/registration/settings', { clear_token: true }); ok('הטוקן נמחק'); await SettingsView.render(el); } catch (e) { fail(e); }

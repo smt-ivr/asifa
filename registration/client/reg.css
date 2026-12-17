@@ -139,3 +139,6 @@
 
 .file-row .f-text { font-size: .8rem; direction: rtl; text-align: right; font-family: inherit; }
 .file-row .f-text.hidden { visibility: hidden; }
+
+/* שדה הטוקן מוסתר בלי type=password — כדי שהדפדפן לא יציע לשמור / למלא סיסמה */
+.input.masked { -webkit-text-security: disc; text-security: disc; }
