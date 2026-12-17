@@ -4,9 +4,9 @@
 //  POST   /registration                     הוספה ידנית
 //  PUT    /registration/:id                 עריכה
 //  DELETE /registration/:id                 מחיקה (משחררת את הת"ז לרישום חוזר)
-//  GET    /registration/parents             רשימת הטלפונים המורשים
-//  POST   /registration/parents             { phone, name, notes }
-//  POST   /registration/parents/import      { rows: [{ phone, name, notes }], replace }
+//  GET    /registration/parents             המשפחות המורשות, לכל אחת כמה טלפונים
+//  POST   /registration/parents             { name, notes, phones: [{ phone, label }] }
+//  POST   /registration/parents/import      { rows: [{ name, notes, phones }], replace, area_code }
 //  POST   /registration/parents/delete      { ids: [...] }
 //  PUT    /registration/parents/:id · DELETE /registration/parents/:id
 //  GET    /registration/calls               יומן שיחות הרישום
@@ -107,44 +107,95 @@ export async function deleteRegistration(env, ctx, id) {
     return { deleted: id };
 }
 
-// ---------- רשימת המורשים ----------
+// ---------- המשפחות המורשות (לכל משפחה כמה טלפונים) ----------
+// משפחה: { id, name, notes, phones: [{ phone, label }], reg_count }
 export async function listParents(env, ctx) {
     requireTenant(ctx);
     const t = tables(ctx.tenant.id);
-    const { results } = await env.DB.prepare(`SELECT p.*, (SELECT COUNT(*) FROM ${t.registrations} r WHERE r.phone = p.phone) reg_count
-        FROM ${t.regParents} p ORDER BY p.name, p.phone`).all();
-    return results;
+    const [fams, phones, regs] = await Promise.all([
+        env.DB.prepare(`SELECT id, name, notes, created_at FROM ${t.regFamilies} ORDER BY name, id`).all(),
+        env.DB.prepare(`SELECT phone, notes label, family_id FROM ${t.regParents} ORDER BY id`).all(),
+        env.DB.prepare(`SELECT phone, COUNT(*) n FROM ${t.registrations} GROUP BY phone`).all()
+    ]);
+    const regBy = new Map(regs.results.map(r => [r.phone, r.n]));
+    const byFam = new Map(fams.results.map(f => [f.id, { ...f, phones: [], reg_count: 0 }]));
+    for (const ph of phones.results) {
+        const f = byFam.get(ph.family_id);
+        if (!f) continue;
+        f.phones.push({ phone: ph.phone, label: ph.label || '' });
+        f.reg_count += regBy.get(ph.phone) || 0;
+    }
+    return [...byFam.values()];
 }
 
-function cleanParent(body) {
-    const phone = normalizePhone(body.phone);
-    if (!validPhone(phone)) throw badRequest(`מספר טלפון לא תקין: ${body.phone ?? ''}`, 'bad_phone');
-    return { phone, name: str(body.name, 80) || null, notes: str(body.notes, 300) || null };
+// מספר בן 7 ספרות (קווי בלי קידומת) — מקבל את הקידומת שנבחרה בייבוא
+function cleanPhone(v, area = '') {
+    let d = String(v ?? '').replace(/\D/g, '');
+    if (d.length === 7 && area) d = area.replace(/\D/g, '') + d;
+    const phone = normalizePhone(d);
+    if (!validPhone(phone)) throw badRequest(`מספר טלפון לא תקין: ${v ?? ''}`, 'bad_phone');
+    return phone;
 }
+
+// גוף: { name, notes, phones: ["050..."] או [{ phone, label }] }  (או phone: "050..., 052..." למען תאימות)
+function cleanFamily(body, area = '') {
+    let list = Array.isArray(body.phones) ? body.phones : String(body.phone ?? '').split(/[,;/|\n]+|\s{2,}/);
+    list = list.map(x => (x && typeof x === 'object' ? { phone: x.phone, label: x.label } : { phone: x, label: '' })).filter(x => String(x.phone ?? '').trim());
+    const phones = [], seen = new Set();
+    for (const x of list) {
+        const phone = cleanPhone(x.phone, area);
+        if (seen.has(phone)) continue;
+        seen.add(phone);
+        phones.push({ phone, label: str(x.label, 40) || null });
+    }
+    if (!phones.length) throw badRequest('יש להזין לפחות מספר טלפון אחד', 'bad_phone');
+    if (phones.length > 10) throw badRequest('עד 10 מספרים למשפחה');
+    return { name: str(body.name, 80) || null, notes: str(body.notes, 300) || null, phones };
+}
+
+async function phonesTaken(env, t, phones, exceptFamily = 0) {
+    const ph = phones.map(p => p.phone);
+    const { results } = await env.DB.prepare(`SELECT p.phone, f.name FROM ${t.regParents} p LEFT JOIN ${t.regFamilies} f ON f.id = p.family_id
+        WHERE p.phone IN (${ph.map(() => '?').join(',')}) AND IFNULL(p.family_id, 0) != ?`).bind(...ph, exceptFamily).all();
+    if (results.length) throw conflict(`המספר ${results[0].phone} כבר שייך למשפחת ${results[0].name || 'אחרת'}`);
+}
+
+const phoneStmts = (env, t, familyId, f, now) => f.phones.map(p => env.DB.prepare(`INSERT INTO ${t.regParents} (phone, name, notes, family_id, created_at) VALUES (?, ?, ?, ?, ?)`)
+    .bind(p.phone, f.name, p.label, familyId, now));
 
 export async function createParent(request, env, ctx) {
     requireTenant(ctx);
     const t = tables(ctx.tenant.id);
-    const p = cleanParent(await readJson(request));
-    if (await env.DB.prepare(`SELECT id FROM ${t.regParents} WHERE phone = ?`).bind(p.phone).first()) throw conflict('המספר כבר נמצא ברשימה');
-    const r = await env.DB.prepare(`INSERT INTO ${t.regParents} (phone, name, notes, created_at) VALUES (?, ?, ?, ?)`).bind(p.phone, p.name, p.notes, getLocalTime()).run();
-    return { id: r.meta.last_row_id, ...p };
+    const f = cleanFamily(await readJson(request));
+    await phonesTaken(env, t, f.phones);
+    const now = getLocalTime();
+    const r = await env.DB.prepare(`INSERT INTO ${t.regFamilies} (name, notes, created_at) VALUES (?, ?, ?)`).bind(f.name, f.notes, now).run();
+    const id = r.meta.last_row_id;
+    await env.DB.batch(phoneStmts(env, t, id, f, now));
+    return { id, ...f };
 }
 
 export async function updateParent(request, env, ctx, id) {
     requireTenant(ctx);
     const t = tables(ctx.tenant.id);
-    const p = cleanParent(await readJson(request));
-    if (await env.DB.prepare(`SELECT id FROM ${t.regParents} WHERE phone = ? AND id != ?`).bind(p.phone, id).first()) throw conflict('המספר כבר נמצא ברשימה');
-    const r = await env.DB.prepare(`UPDATE ${t.regParents} SET phone = ?, name = ?, notes = ? WHERE id = ?`).bind(p.phone, p.name, p.notes, id).run();
-    if (!r.meta.changes) throw notFound();
-    return { id, ...p };
+    const f = cleanFamily(await readJson(request));
+    if (!await env.DB.prepare(`SELECT id FROM ${t.regFamilies} WHERE id = ?`).bind(id).first()) throw notFound('המשפחה לא נמצאה');
+    await phonesTaken(env, t, f.phones, id);
+    await env.DB.batch([
+        env.DB.prepare(`UPDATE ${t.regFamilies} SET name = ?, notes = ? WHERE id = ?`).bind(f.name, f.notes, id),
+        env.DB.prepare(`DELETE FROM ${t.regParents} WHERE family_id = ?`).bind(id),
+        ...phoneStmts(env, t, id, f, getLocalTime())
+    ]);
+    return { id, ...f };
 }
 
 export async function deleteParent(env, ctx, id) {
     requireTenant(ctx);
     const t = tables(ctx.tenant.id);
-    await env.DB.prepare(`DELETE FROM ${t.regParents} WHERE id = ?`).bind(id).run();
+    await env.DB.batch([
+        env.DB.prepare(`DELETE FROM ${t.regParents} WHERE family_id = ?`).bind(id),
+        env.DB.prepare(`DELETE FROM ${t.regFamilies} WHERE id = ?`).bind(id)
+    ]);
     return { deleted: id };
 }
 
@@ -153,43 +204,71 @@ export async function deleteParents(request, env, ctx) {
     const t = tables(ctx.tenant.id);
     const body = await readJson(request);
     if (body.all) {
-        await env.DB.prepare(`DELETE FROM ${t.regParents}`).run();
+        await env.DB.batch([env.DB.prepare(`DELETE FROM ${t.regParents}`), env.DB.prepare(`DELETE FROM ${t.regFamilies}`)]);
         return { deleted: 'all' };
     }
     const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Number.isInteger).slice(0, 5000);
-    if (ids.length) await env.DB.batch(ids.map(id => env.DB.prepare(`DELETE FROM ${t.regParents} WHERE id = ?`).bind(id)));
+    const stmts = ids.flatMap(id => [env.DB.prepare(`DELETE FROM ${t.regParents} WHERE family_id = ?`).bind(id), env.DB.prepare(`DELETE FROM ${t.regFamilies} WHERE id = ?`).bind(id)]);
+    for (let i = 0; i < stmts.length; i += 500) await env.DB.batch(stmts.slice(i, i + 500));
     return { deleted: ids.length };
 }
 
-// ייבוא מאקסל: מספר קיים -> השם וההערה מתעדכנים. replace = מחיקת הרשימה הקודמת לפני הייבוא
+// ייבוא מאקסל: כל שורה = משפחה אחת עם כל הטלפונים שלה.
+// { rows: [{ name, notes, phones: [{ phone, label }] }], replace, area_code }
+// בלי replace: משפחה שאחד המספרים שלה כבר קיים — מתעדכנת (שם + מספרים חדשים); אחרת נוספת משפחה חדשה
 export async function importParents(request, env, ctx) {
     requireTenant(ctx);
     const t = tables(ctx.tenant.id);
     const body = await readJson(request);
     const rows = Array.isArray(body.rows) ? body.rows.slice(0, 10000) : [];
     if (!rows.length) throw badRequest('לא נמצאו שורות לייבוא');
+    const area = str(body.area_code, 4).replace(/\D/g, '');
     const now = getLocalTime();
-    const out = { added: 0, updated: 0, errors: [] };
-    const seen = new Map();
+    const out = { added: 0, updated: 0, phones: 0, errors: [] };
+
+    const fams = [], seen = new Set();
     rows.forEach((row, i) => {
-        // תא יכול להכיל כמה מספרים (אב / אם) — מופרדים בפסיק / רווח / קו נטוי
-        const phones = String(row.phone ?? '').split(/[,;/|\n]+|\s{2,}/).map(x => x.trim()).filter(Boolean);
-        if (!phones.length) return out.errors.push({ row: i + 1, message: 'חסר מספר טלפון' });
-        for (const ph of phones) {
+        const raw = Array.isArray(row.phones) ? row.phones : String(row.phone ?? '').split(/[,;/|\n]+|\s{2,}/).map(phone => ({ phone }));
+        const phones = [];
+        for (const x of raw) {
+            const v = x && typeof x === 'object' ? x : { phone: x };
+            if (!String(v.phone ?? '').replace(/\D/g, '')) continue;
             try {
-                const p = cleanParent({ ...row, phone: ph });
-                seen.set(p.phone, p);
-            } catch (e) {
-                out.errors.push({ row: i + 1, message: e.message });
-            }
+                const phone = cleanPhone(v.phone, area);
+                if (phones.some(x => x.phone === phone)) continue;   // אותו מספר פעמיים באותה משפחה (בית = אב) — פשוט מאחדים
+                if (seen.has(phone)) { out.errors.push({ row: i + 1, message: `המספר ${phone} כבר שייך למשפחה אחרת בקובץ` }); continue; }
+                seen.add(phone);
+                phones.push({ phone, label: str(v.label, 40) || null });
+            } catch (e) { out.errors.push({ row: i + 1, message: e.message }); }
         }
+        if (!phones.length) return out.errors.push({ row: i + 1, message: `אין מספר טלפון תקין${row.name ? ` (${str(row.name, 40)})` : ''}` });
+        fams.push({ name: str(row.name, 80) || null, notes: str(row.notes, 300) || null, phones });
     });
-    const existing = new Set((await env.DB.prepare(`SELECT phone FROM ${t.regParents}`).all()).results.map(r => r.phone));
-    const stmts = body.replace ? [env.DB.prepare(`DELETE FROM ${t.regParents}`)] : [];
-    for (const p of seen.values()) {
-        if (existing.has(p.phone) && !body.replace) out.updated++; else out.added++;
-        stmts.push(env.DB.prepare(`INSERT INTO ${t.regParents} (phone, name, notes, created_at) VALUES (?, ?, ?, ?)
-            ON CONFLICT(phone) DO UPDATE SET name = COALESCE(excluded.name, name), notes = COALESCE(excluded.notes, notes)`).bind(p.phone, p.name, p.notes, now));
+
+    if (body.replace) await env.DB.batch([env.DB.prepare(`DELETE FROM ${t.regParents}`), env.DB.prepare(`DELETE FROM ${t.regFamilies}`)]);
+    const existing = body.replace ? new Map() : new Map((await env.DB.prepare(`SELECT phone, family_id FROM ${t.regParents}`).all()).results.map(r => [r.phone, r.family_id]));
+    let nextId = ((await env.DB.prepare(`SELECT MAX(id) m FROM ${t.regFamilies}`).first()) || {}).m || 0;
+    const stmts = [];
+    for (const f of fams) {
+        const famId = f.phones.map(p => existing.get(p.phone)).find(Boolean);
+        if (famId) {
+            out.updated++;
+            if (f.name) stmts.push(env.DB.prepare(`UPDATE ${t.regFamilies} SET name = ? WHERE id = ?`).bind(f.name, famId));
+            for (const p of f.phones) {
+                if (existing.has(p.phone)) {
+                    stmts.push(env.DB.prepare(`UPDATE ${t.regParents} SET family_id = ?, name = COALESCE(?, name), notes = COALESCE(?, notes) WHERE phone = ?`).bind(famId, f.name, p.label, p.phone));
+                } else {
+                    stmts.push(...phoneStmts(env, t, famId, { name: f.name, phones: [p] }, now));
+                    out.phones++;
+                }
+            }
+        } else {
+            const id = ++nextId;
+            out.added++;
+            out.phones += f.phones.length;
+            stmts.push(env.DB.prepare(`INSERT INTO ${t.regFamilies} (id, name, notes, created_at) VALUES (?, ?, ?, ?)`).bind(id, f.name, f.notes, now));
+            stmts.push(...phoneStmts(env, t, id, f, now));
+        }
     }
     for (let i = 0; i < stmts.length; i += 500) await env.DB.batch(stmts.slice(i, i + 500));
     return out;

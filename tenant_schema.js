@@ -27,7 +27,8 @@ export const tables = tenantId => {
         absences: `${p}absences`,
         calls: `${p}call_log`,
         registrations: `${p}registrations`,
-        regParents: `${p}reg_parents`
+        regParents: `${p}reg_parents`,
+        regFamilies: `${p}reg_families`
     };
 };
 
@@ -167,6 +168,19 @@ const VERSIONS = [
             notes TEXT,
             created_at TEXT NOT NULL
         )`
+    ],
+    // גרסה 5 — משפחות מורשות: לכל משפחה כמה טלפונים (reg_parents.family_id). כל מספר קיים הופך למשפחה משלו
+    t => [
+        `CREATE TABLE IF NOT EXISTS ${t.regFamilies} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT,
+            notes TEXT,
+            created_at TEXT NOT NULL
+        )`,
+        `ALTER TABLE ${t.regParents} ADD COLUMN family_id INTEGER`,
+        `INSERT INTO ${t.regFamilies} (id, name, notes, created_at) SELECT id, name, NULL, created_at FROM ${t.regParents}`,
+        `UPDATE ${t.regParents} SET family_id = id`,
+        `CREATE INDEX IF NOT EXISTS ${t.regParents}_family ON ${t.regParents}(family_id)`
     ]
 ];
 
@@ -190,7 +204,7 @@ export async function dropTenantTables(env, tenantId) {
     const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ?").bind(`${p}%`).all();
     const names = results.map(r => r.name).filter(n => n.startsWith(p) && /^t\d+_[a-z_]+$/.test(n));
     // סדר: קודם טבלאות שתלויות באחרות
-    const order = ['registrations', 'reg_parents', 'booking_slots', 'bookings', 'absences', 'call_log', 'meeting_classes', 'meetings', 'student_phones', 'students', 'classes'];
+    const order = ['registrations', 'reg_parents', 'reg_families', 'booking_slots', 'bookings', 'absences', 'call_log', 'meeting_classes', 'meetings', 'student_phones', 'students', 'classes'];
     names.sort((a, b) => order.indexOf(a.slice(p.length)) - order.indexOf(b.slice(p.length)));
     if (names.length) await env.DB.batch(names.map(n => env.DB.prepare(`DROP TABLE IF EXISTS ${n}`)));
 }

@@ -79,13 +79,15 @@ const TOOLS = [
         { type: 'object', properties: { ...TENANT, changes: { type: 'object', description: 'השדות לשינוי', additionalProperties: true } }, required: ['changes'] }, WRITE,
         async (env, ctx, a) => { const d = await updateRegSettings(req(a.changes || {}), env, ctx); return d.settings; }],
 
-    ['parents_list', 'רשימת הטלפונים המורשים להירשם (עם מספר הרישומים של כל אחד)', obj(TENANT), RO, (env, ctx) => listParents(env, ctx)],
-    ['parents_add', 'הוספת הורה מורשה', obj({ ...TENANT, phone: { type: 'string' }, name: { type: 'string' }, notes: { type: 'string' } }, ['phone']), WRITE,
+    ['parents_list', 'המשפחות המורשות להירשם: לכל משפחה שם, הטלפונים שלה ומספר הרישומים', obj(TENANT), RO, (env, ctx) => listParents(env, ctx)],
+    ['parents_add', 'הוספת משפחה מורשית עם הטלפונים שלה', obj({ ...TENANT, name: { type: 'string' }, notes: { type: 'string' },
+        phones: { type: 'array', items: obj({ phone: { type: 'string' }, label: { type: 'string', description: 'למשל אב / אם / בית' } }, ['phone']) } }, ['phones']), WRITE,
         (env, ctx, a) => createParent(req(a), env, ctx)],
-    ['parents_import', 'ייבוא רשימת הורים מורשים (מספר קיים מתעדכן). replace = מחיקת כל הרשימה הקודמת — לשאול את המשתמש לפני', obj({
-        ...TENANT, rows: { type: 'array', items: obj({ phone: { type: 'string' }, name: { type: 'string' }, notes: { type: 'string' } }, ['phone']) },
-        replace: { type: 'boolean' } }, ['rows']), WRITE, (env, ctx, a) => importParents(req(a), env, ctx)],
-    ['parents_delete', 'הסרת הורה מרשימת המורשים', obj({ ...TENANT, id: { type: 'integer' } }, ['id']), DEL, (env, ctx, a) => deleteParent(env, ctx, a.id)],
+    ['parents_import', 'ייבוא משפחות מורשות (כל שורה = משפחה עם כמה טלפונים). replace = מחיקת כל הרשימה הקודמת — לשאול את המשתמש לפני', obj({
+        ...TENANT, rows: { type: 'array', items: obj({ name: { type: 'string' }, notes: { type: 'string' },
+            phones: { type: 'array', items: obj({ phone: { type: 'string' }, label: { type: 'string' } }, ['phone']) } }, ['phones']) },
+        replace: { type: 'boolean' }, area_code: { type: 'string', description: 'קידומת למספרים בני 7 ספרות, למשל 02' } }, ['rows']), WRITE, (env, ctx, a) => importParents(req(a), env, ctx)],
+    ['parents_delete', 'הסרת משפחה (וכל הטלפונים שלה) מרשימת המורשים', obj({ ...TENANT, id: { type: 'integer' } }, ['id']), DEL, (env, ctx, a) => deleteParent(env, ctx, a.id)],
 
     ['registration_call_log', 'יומן שיחות קו הרישום (300 האחרונות)', obj(TENANT), RO, (env, ctx) => regCalls(env, ctx)],
 

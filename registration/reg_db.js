@@ -19,7 +19,9 @@ export async function findParent(env, tenantId, phone, settings) {
 export async function parentRegCount(env, tenantId, phone, settings) {
     const t = tables(tenantId);
     const statuses = settings.not_needed_blocks ? "'registered', 'not_needed'" : "'registered'";
-    const r = await env.DB.prepare(`SELECT COUNT(*) n FROM ${t.registrations} WHERE phone = ? AND status IN (${statuses})`).bind(phone).first();
+    // ההגבלה היא למשפחה: נספרים הרישומים מכל הטלפונים של אותה משפחה
+    const r = await env.DB.prepare(`SELECT COUNT(*) n FROM ${t.registrations} WHERE status IN (${statuses}) AND (phone = ?1 OR phone IN (
+        SELECT p2.phone FROM ${t.regParents} p1 JOIN ${t.regParents} p2 ON p2.family_id = p1.family_id WHERE p1.phone = ?1 AND p1.family_id IS NOT NULL))`).bind(phone).first();
     return r ? r.n : 0;
 }
 
