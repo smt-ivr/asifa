@@ -107,6 +107,7 @@ export function defaultSettings() {
         block_dup_id: true,
         dup_action: 'retry',                                        // retry = הקשה מחדש · exit = יציאה
         max_tries: 3,
+        confirm_each: true,                                         // אחרי כל הקשה: השמעת מה שהוקש + 1 לאישור / 2 מחדש
         also_student_phones: false,
         voice_lang: '',
         voice_silence: 3,
@@ -147,7 +148,7 @@ export async function getRegSettings(env, ctx) {
         files: FILES.map(([key, name, label, hint]) => ({ key, name, label, hint })),
         default_texts: defaultTexts(settings),
         steps: STEPS.map(([key, label, hint]) => ({ key, label, hint })),
-        api_url: url, ext_ini: `type=api\napi_link=${url}\napi_say_tts=no\napi_save_file=yes\napi_wait_answer_music_on_hold=yes\napi_wait_answer_music_on_hold_continue_all_sends=yes`
+        api_url: url, ext_ini: `type=api\napi_link=${url}\napi_voice_ask_ok=yes\napi_save_file=yes\napi_wait_answer_music_on_hold=yes\napi_wait_answer_music_on_hold_continue_all_sends=yes`
     };
 }
 
@@ -165,7 +166,7 @@ export async function updateRegSettings(request, env, ctx) {
     const body = await readJson(request);
     const s = regSettings(ctx.tenant);
 
-    for (const k of ['enabled', 'not_needed_blocks', 'block_dup_id', 'also_student_phones', 'tts_fallback']) if (body[k] !== undefined) s[k] = bool(body[k]);
+    for (const k of ['enabled', 'not_needed_blocks', 'block_dup_id', 'also_student_phones', 'tts_fallback', 'confirm_each']) if (body[k] !== undefined) s[k] = bool(body[k]);
     if (body.texts && typeof body.texts === 'object') {
         for (const [k] of FILES) if (body.texts[k] !== undefined) s.texts[k] = ttsSafe(body.texts[k]);
     }

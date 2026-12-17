@@ -124,6 +124,7 @@ export const SettingsView = {
                     </div>
                     <div style="margin-top:6px">
                         ${sw('blockDup', s.block_dup_id, 'חסימת ת"ז כפולה', 'ת"ז שכבר נרשמה לא תתקבל שוב (מחיקת הרישום משחררת אותה)')}
+                        ${sw('confirmEach', s.confirm_each, 'אישור אחרי כל הקשה', 'ימות משמיעה את מה שהוקש ושואלת: לאישור 1, להקשה מחדש 2')}
                         ${sw('nnBlocks', s.not_needed_blocks, 'מי שהקיש "אין ילד לרשום" — לא יוכל להירשם אחר כך', 'דלוק = הקשה על 2 נחשבת כפעם האחת של המשפחה')}
                         ${sw('alsoStudents', s.also_student_phones, 'לזהות גם את הטלפונים של התלמידים הקיימים', 'בנוסף לרשימת ההורים המורשים')}
                     </div>
@@ -303,6 +304,7 @@ export const SettingsView = {
                 max_tries: $('#maxTries', el).value,
                 block_dup_id: $('#blockDup', el).checked,
                 not_needed_blocks: $('#nnBlocks', el).checked,
+                confirm_each: $('#confirmEach', el).checked,
                 also_student_phones: $('#alsoStudents', el).checked,
                 notify_emails: $('#emails', el).value,
                 voice_max: $('#vMax', el).value,

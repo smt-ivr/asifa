@@ -127,6 +127,6 @@ export async function listRecordings(env, ctx) {
     return {
         folder: s.voice_folder,
         files: files.filter(f => f.fileType === 'AUDIO' || /\.(wav|mp3|ogg)$/i.test(f.name || ''))
-            .map(f => ({ name: f.name, what: f.what, mtime: f.mtime || null, date: f.date || null, phone: f.phone || null, duration: f.durationStr || null }))
+            .map(f => ({ name: f.name, what: f.what, mtime: f.mtime || null, date: f.date || null, phone: f.phone || ((/Phone-(\d+)/.exec(f.name || '') || [])[1] || null), duration: f.durationStr || null }))
     };
 }

@@ -82,7 +82,7 @@ export async function handleRegYemot(url, env, pathId, ctx) {
     // ---------- שאלות ----------
     // read להקשה: שם, ערך קיים, מקס, מינ, המתנה, השמעה, חסימת *, חסימת 0, החלפה, מקשים מותרים, חזרות, ריק, ערך ריק, מקלדת, אישור
     const keys = (stage, tries, files, { max = 1, min = 1, allowed = '' } = {}) =>
-        text(`read=${playAll(files)}=r${n}_${stage}_${tries},,${max},${min},${TIMEOUT},No,yes,,,${allowed},2,,,,no`);
+        text(`read=${playAll(files)}=r${n}_${stage}_${tries},,${max},${min},${TIMEOUT},${s.confirm_each ? 'Digits' : 'No'},yes,,,${allowed},2,,,,${s.confirm_each ? '' : 'no'}`);   // אישור: ימות משמיעה את ההקשה ושואלת 1 לאישור / 2 להקשה מחדש
     // read להקלטה עם תמלול: שם, ערך קיים, voice, שפה, חסימת הקשות, מקס ספרות, מנוע הקלטה, שקט לסיום, אורך מקסימלי
     const voice = (tries, files) =>
         text(`read=${playAll(files)}=r${n}_nm_${tries},,voice,${s.voice_lang || ''},no,,record,${s.voice_silence || 3},${s.voice_max || 30}`);

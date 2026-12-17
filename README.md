@@ -26,7 +26,7 @@ registration/      רישום טלפוני לפעוטון / גן — שרת (reg
 ## רישום לפעוטון / גן
 
 - ממשק: `https://smti.uk/asifa/registration/` (אותה כניסה כמו האתר הראשי)
-- שלוחה בימות: `type=api`, `api_link=https://smti.uk/asifa/api/reg-yemot/<מזהה מוסד>`, `api_say_tts=no`, `api_save_file=yes`, `api_wait_answer_music_on_hold=yes`
+- שלוחה בימות: `type=api`, `api_link=https://smti.uk/asifa/api/reg-yemot/<מזהה מוסד>`, `api_voice_ask_ok=yes`, `api_save_file=yes`, `api_wait_answer_music_on_hold=yes`
 - כל ההנחיות מקבצי שמע מוקלטים; הקבצים, השלבים, המסלולים, שנות הלידה וההגבלות — במסך "הגדרות רישום"
 - טבלאות המוסד: `t{id}_registrations` (נרשמים), `t{id}_reg_parents` (טלפונים מורשים, ייבוא מאקסל)
 
