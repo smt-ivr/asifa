@@ -100,7 +100,7 @@
 }
 
 /* ---------- קבצי שמע וטוקן ---------- */
-.file-row { display: grid; grid-template-columns: minmax(150px, 1fr) 140px auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px dashed var(--border-color); }
+.file-row { display: grid; grid-template-columns: minmax(150px, 1fr) 120px minmax(160px, 1.4fr) auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px dashed var(--border-color); }
 .file-row:last-child { border-bottom: 0; }
 .file-row .lbl b { display: block; color: var(--text-strong); font-size: .88rem; }
 .file-row .lbl small { color: var(--text-muted); font-size: .75rem; }
@@ -136,3 +136,6 @@
 .ph-chip small { color: var(--text-muted); font-size: .72rem; }
 .ph-row { display: grid; grid-template-columns: 1fr 120px auto; gap: 6px; margin-bottom: 6px; }
 .check-list { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+
+.file-row .f-text { font-size: .8rem; direction: rtl; text-align: right; font-family: inherit; }
+.file-row .f-text.hidden { visibility: hidden; }

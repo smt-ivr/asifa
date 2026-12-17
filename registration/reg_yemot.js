@@ -33,7 +33,7 @@ const text = body => new Response(body, { headers: { 'Content-Type': 'text/plain
 const TIMEOUT = 10;
 
 // קובץ מההגדרות -> פקודת השמעה. "5" -> f-5 (או f-/9/5 עם תיקיית בסיס) ; ערך עם קידומת (m-1000) נשלח כפי שהוא ; ריק -> כלום
-const player = base => v => (!v ? '' : /^[a-z]+-/i.test(v) ? v : `f-${base ? `${base}/` : ''}${v}`);
+const player = base => v => (!v ? '' : /^[a-z]+-/i.test(v) ? v : `f-${base ? `${base}/` : ''}${v}`);   // t-טקסט / m-1000 נשלחים כפי שהם
 
 // יציאה לשלוחה שבהגדרות (בסיום, בחסימה ובתקלה)
 export const exitTo = (folder, files = '') => text(`${files ? `id_list_message=${files}&` : ''}go_to_folder=${folder || '/3'}`);

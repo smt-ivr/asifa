@@ -145,12 +145,13 @@ export const SettingsView = {
                 <div class="card span-2">
                     <div class="card-head"><h3><i class="fas fa-file-audio"></i> הקלטות</h3>
                         <div class="actions"><button class="btn btn-sm btn-outline" id="fRefresh"><i class="fas fa-sync"></i> בדיקה מול ימות</button></div></div>
-                    <p class="card-desc">לכל שלב מעלים הקלטה (wav / mp3 / כל קובץ שמע — ימות ממירה אוטומטית). שלב בלי הקלטה — לא מושמע בו כלום.
-                        ההקלטה נשמרת בימות בשם קבוע, אין צורך לבחור שם.</p>
+                    <p class="card-desc">לכל שלב מעלים הקלטה (wav / mp3 / כל קובץ שמע — ימות ממירה אוטומטית). ההקלטה נשמרת בימות בשם קבוע, אין צורך לבחור שם.</p>
+                    ${sw('ttsFb', s.tts_fallback, 'שלב בלי הקלטה — הקראת טקסט של ימות', 'זמני, עד שמעלים הקלטות. כבוי = בשלב בלי הקלטה לא מושמע כלום')}
                     <div id="fStatusNote"></div>
                     ${d.files.map(fl => `<div class="file-row" data-key="${fl.key}">
                         <div class="lbl"><b>${esc(fl.label)}</b>${fl.hint ? `<small>${esc(fl.hint)}</small>` : ''}</div>
                         <span class="f-state ${s.audio[fl.key] ? 'ok' : 'ext'}" data-state="${fl.key}">${s.audio[fl.key] ? '✓ הועלה' : '— אין הקלטה'}</span>
+                        <input class="input f-text${s.audio[fl.key] ? ' hidden' : ''}" data-text="${fl.key}" value="${esc(s.texts[fl.key] || '')}" placeholder="${esc(d.default_texts[fl.key] || 'ללא טקסט')}" title="הטקסט שיוקרא כשאין הקלטה">
                         <div class="acts">
                             <button class="icon-btn" data-play="${fl.key}" title="השמעה" disabled><i class="fas fa-play"></i></button>
                             <label class="btn btn-sm btn-secondary" title="העלאת הקלטה"><i class="fas fa-upload"></i> ${s.audio[fl.key] ? 'החלפה' : 'העלאה'}<input type="file" accept="audio/*,.wav,.mp3,.ogg,.m4a" data-up="${fl.key}" hidden></label>
@@ -223,6 +224,7 @@ export const SettingsView = {
                     const st = $(`[data-state="${f.key}"]`, el), pl = $(`[data-play="${f.key}"]`, el);
                     if (f.exists) { st.textContent = `✓ קיים${f.duration ? ` · ${f.duration}` : ''}`; st.className = 'f-state ok'; }
                     else { st.textContent = '— אין הקלטה'; st.className = 'f-state ext'; }
+                    $(`[data-text="${f.key}"]`, el).classList.toggle('hidden', f.exists);
                     $(`[data-off="${f.key}"]`, el).hidden = !f.exists;
                     pl.disabled = !f.exists;
                     pl.onclick = () => f.what && playPath(f.what, pl);
@@ -278,6 +280,8 @@ export const SettingsView = {
                 enabled: $('#sEnabled', el).checked,
                 exit_folder: $('#sExit', el).value,
                 files_base: $('#sBase', el).value,
+                tts_fallback: $('#ttsFb', el).checked,
+                texts: Object.fromEntries($$('.f-text', el).map(i => [i.dataset.text, i.value])),
                 ext_path: $('#sExtPath', el).value,
                 voice_folder: $('#sVoice', el).value,
                 yemot_token: $('#sToken', el).value.trim() || undefined,

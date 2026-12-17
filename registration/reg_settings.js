@@ -8,7 +8,7 @@ import { readJson, str, badRequest } from '../http.js';
 import { requireTenant } from '../auth.js';
 import { getConfig } from '../settings.js';
 import { validEmail, normalizeEmail } from '../mail.js';
-import { isLeapYear, parseHebYear } from './reg_hebrew.js';
+import { isLeapYear, parseHebYear, gematria, MONTHS, monthCodes } from './reg_hebrew.js';
 
 // קבצי השמע: [מפתח, שם קבוע בימות, תיאור, הסבר]. השם קבוע ואינו נבחר — מעלים את ההקלטה מהממשק.
 // שלב מושמע רק אם הקובץ שלו הועלה (settings.audio[key] = true). השם נשמר בימות כ-<שם>.wav
@@ -35,8 +35,47 @@ export const FILES = [
     ['closed', 'closed', 'ההרשמה סגורה', 'כשההרשמה סגורה']
 ];
 
-// מה מושמע בכל שלב: "f-<תיקייה>/<שם>" לקבצים שהועלו, ריק לשאר
-export const playable = s => Object.fromEntries(FILES.map(([k, name]) => [k, s.audio && s.audio[k] ? name : '']));
+// טקסט זמני (הקראה של ימות) לשלב שעדיין אין לו הקלטה — עד שמעלים את ההקלטות.
+// ימות מפרידה קבצים בנקודה ופרמטרים בפסיק / שווה — התווים האלה מוסרים מהטקסט
+export const ttsSafe = v => String(v ?? '').replace(/["'״׳]/g, '').replace(/[.,=&\-_|\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 400);
+const yearName = y => gematria(y).replace(/["']/g, '');
+export function defaultTexts(s) {
+    const tr = s.tracks || {};
+    const months = leap => monthCodes(leap).map(c => `${MONTHS[c].replace(/'/g, '')} ${c}`).join(' ');
+    return {
+        welcome: '',
+        q_eligible: 'שלום וברוכים הבאים למערכת הרישום אם יש לכם ילד לרישום הקישו 1 אם לא הקישו 2',
+        not_needed: 'תודה רבה אין צורך ברישום',
+        intro: 'כעת נעבור לרישום הילד',
+        q_track: `לרישום ל${tr.pre ? `${tr.pre.name} ${tr.pre.year}` : 'פעוטון'} הקישו 1 לרישום ל${tr.gan ? `${tr.gan.name} ${tr.gan.year}` : 'גן'} הקישו 2`,
+        q_id: 'הקישו את מספר תעודת הזהות של הילד ובסיומו סולמית',
+        q_year: `הקישו את שנת הלידה של הילד ${(s.birth_years || []).map((y, i) => `ל${yearName(y.year)} הקישו ${i}`).join(' ')}`,
+        q_year4: 'הקישו את שנת הלידה העברית בארבע ספרות למשל 5784',
+        q_month: `הקישו את מספר חודש הלידה העברי ובסיומו סולמית ${months(false)}`,
+        q_month_leap: `הקישו את מספר חודש הלידה העברי ובסיומו סולמית ${months(true)}`,
+        q_day: 'הקישו את יום הלידה בחודש העברי ובסיומו סולמית',
+        q_greg: 'הקישו את תאריך הלידה הלועזי בשמונה ספרות יום חודש ושנה',
+        q_name: 'אמרו כעת את השם המלא של הילד',
+        confirm: 'לאישור הרישום הקישו 1 להתחלה מחדש הקישו 2',
+        success: 'הרישום התקבל בהצלחה תודה רבה',
+        already: 'כבר נרשמתם לא ניתן להירשם פעם נוספת',
+        not_listed: 'מספר הטלפון שלכם אינו רשום במערכת',
+        dup_id: 'מספר תעודת הזהות הזה כבר רשום במערכת',
+        invalid: 'ההקשה אינה תקינה',
+        closed: 'ההרשמה סגורה כעת'
+    };
+}
+
+// מה מושמע בכל שלב: ההקלטה שהועלתה, ואם אין — הטקסט הזמני (כשההקראה מופעלת), אחרת כלום
+export function playable(s) {
+    const def = defaultTexts(s);
+    return Object.fromEntries(FILES.map(([k, name]) => {
+        if (s.audio && s.audio[k]) return [k, name];
+        if (!s.tts_fallback) return [k, ''];
+        const t = ttsSafe(s.texts && s.texts[k] != null && s.texts[k] !== '' ? s.texts[k] : def[k]);
+        return [k, t ? `t-${t}` : ''];
+    }));
+}
 
 // שלבים שאפשר לכבות
 export const STEPS = [
@@ -73,7 +112,9 @@ export function defaultSettings() {
         voice_silence: 3,
         voice_max: 30,
         notify_emails: [],
-        audio: {}                                                   // אילו קבצים הועלו: { key: true }
+        audio: {},                                                  // אילו קבצים הועלו: { key: true }
+        tts_fallback: true,                                         // שלב בלי הקלטה — הקראה של ימות
+        texts: {}                                                   // טקסט זמני לכל שלב (ריק = ברירת המחדל)
     };
 }
 
@@ -86,7 +127,8 @@ export function regSettings(tenant) {
         ...d, ...s,
         steps: { ...d.steps, ...(s.steps || {}) },
         tracks: { pre: { ...d.tracks.pre, ...tr.pre }, gan: { ...d.tracks.gan, ...tr.gan } },
-        audio: { ...(s.audio || {}) }
+        audio: { ...(s.audio || {}) },
+        texts: { ...(s.texts || {}) }
     };
 }
 
@@ -103,6 +145,7 @@ export async function getRegSettings(env, ctx) {
         settings: { ...settings, token_set: !!yemot_token, token_hint: yemot_token ? `••••${yemot_token.slice(-4)}` : '' },
         defaults: (({ yemot_token: _t, ...d }) => d)(defaultSettings()),
         files: FILES.map(([key, name, label, hint]) => ({ key, name, label, hint })),
+        default_texts: defaultTexts(settings),
         steps: STEPS.map(([key, label, hint]) => ({ key, label, hint })),
         api_url: url, ext_ini: `type=api\napi_link=${url}\napi_say_tts=no\napi_save_file=yes\napi_wait_answer_music_on_hold=yes`
     };
@@ -122,7 +165,10 @@ export async function updateRegSettings(request, env, ctx) {
     const body = await readJson(request);
     const s = regSettings(ctx.tenant);
 
-    for (const k of ['enabled', 'not_needed_blocks', 'block_dup_id', 'also_student_phones']) if (body[k] !== undefined) s[k] = bool(body[k]);
+    for (const k of ['enabled', 'not_needed_blocks', 'block_dup_id', 'also_student_phones', 'tts_fallback']) if (body[k] !== undefined) s[k] = bool(body[k]);
+    if (body.texts && typeof body.texts === 'object') {
+        for (const [k] of FILES) if (body.texts[k] !== undefined) s.texts[k] = ttsSafe(body.texts[k]);
+    }
     if (body.exit_folder !== undefined) s.exit_folder = folder(body.exit_folder, 'שלוחת היציאה') || '/3';
     if (body.files_base !== undefined) s.files_base = folder(body.files_base, 'תיקיית הקבצים');
     if (body.ext_path !== undefined) s.ext_path = folder(body.ext_path, 'נתיב שלוחת הרישום');
@@ -176,7 +222,7 @@ export async function updateRegSettings(request, env, ctx) {
         if (bad) throw badRequest(`כתובת מייל לא תקינה: ${bad}`);
         s.notify_emails = [...new Set(list)].slice(0, 10);
     }
-    if (s.steps.confirm && !s.audio.confirm) throw badRequest('הופעל שלב "אישור סופי" — יש להעלות קודם את הקלטת האישור');
+    if (s.steps.confirm && !s.audio.confirm && !s.tts_fallback) throw badRequest('הופעל שלב "אישור סופי" — יש להעלות קודם את הקלטת האישור');
     await saveRegSettings(env, ctx.tenant, s);
     return getRegSettings(env, ctx);
 }
