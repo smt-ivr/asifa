@@ -19,7 +19,7 @@
 //  טקסט (t-) בלי נקודה ומקף. ניתוק: hangup=yes — עונים ריק.
 //
 //  שלבים:  id ת"ז · sv שמירת מספר · ks בחירת ילד · kc מסך ילד · du אורך · aj מיד אחרי האח
-//          tm הקשת שעה · of הצעת שעה · ab אישור "לא נוכל להגיע" · cx אישור ביטול
+//          tc הפנויה הקרובה / שעה מועדפת · tm הקשת שעה · of הצעת שעה · ab אישור "לא נוכל להגיע" · cx אישור ביטול
 // ============================================================
 import { getLocalTime } from './time.js';
 import { tables, ensureTenantSchema } from './tenant_schema.js';
@@ -76,9 +76,8 @@ function dateParts(dateStr) {
 const dateTimeParts = s => [...dateParts(s.slice(0, 10)), `בשעה ${speakTime(+s.slice(11, 13) * 60 + +s.slice(14, 16))}`];
 
 // "כיתה ד׳" -> "כיתה דלת"
-const LETTERS = { 'א': 'אלף', 'ב': 'בית', 'ג': 'גימל', 'ד': 'דלת', 'ה': 'הא', 'ו': 'וו', 'ז': 'זין', 'ח': 'חית', 'ט': 'טית', 'י': 'יוד', 'יא': 'יוד אלף', 'יב': 'יוד בית', 'יג': 'יוד גימל', 'יד': 'יוד דלת' };
-const spokenClass = name => String(name || '').replace(/(^|\s)([א-ת]{1,2})(?:['׳"״])?(?=\s|$)/g, (m, sp, l) => (LETTERS[l] ? `${sp}${LETTERS[l]}` : m));
-const kidLabel = k => `${k.first_name}${k.class_name ? ` מ${spokenClass(k.class_name)}` : ''}`;
+// "לאלחנן מכיתה ז" — שם הכיתה כפי שהוא (הגרש מוסר בהקראה)
+const kidLabel = k => `${k.first_name}${k.class_name ? ` מ${k.class_name}` : ''}`;
 const teacherOf = k => (k.teacher_name ? `אצל המלמד ${k.teacher_name}` : '');
 
 // ---------- נתונים ----------
@@ -179,7 +178,9 @@ function kidScreen(n, c, kids, k, prefix = []) {
 async function startBooking(env, n, c, kids, k, prefix = []) {
     const durs = k.setup.durations;
     if (durs.length > 1) {
-        return ask(n, 'du', { u: c.u, s: k.id }, [...prefix, `לקביעת פגישה ל${k.first_name}`, ...durs.map((d, i) => `לפגישה של ${speakMinutes(d)} הקישו ${i + 1}`), 'לחזרה הקישו 0'],
+        // ברירת מחדל: האורך הקצר. "פגישה של חמש דקות, לאישור הקישו 1, לפגישה של עשר דקות הקישו 2"
+        return ask(n, 'du', { u: c.u, s: k.id }, [...prefix, `הפגישה ל${k.first_name} תהיה של ${speakMinutes(durs[0])}`, 'לאישור הקישו 1',
+            ...durs.slice(1).map((d, i) => `לפגישה של ${speakMinutes(d)} הקישו ${i + 2}`), 'לחזרה הקישו 0'],
             { allowed: '0' + durs.map((_, i) => i + 1).join('') });
     }
     return timeChoice(env, n, c, kids, k, durs[0], prefix);
@@ -201,10 +202,18 @@ async function timeChoice(env, n, c, kids, k, duration, prefix = []) {
         if (pick !== null) {
             return ask(n, 'aj', { u: c.u, s: k.id, d: duration, x: pick }, [...prefix,
                 `לפגישה ל${k.first_name} ${pick === after ? 'מיד אחרי' : 'מיד לפני'} הפגישה של ${sib.first_name}, בשעה ${speakTime(pick)}, הקישו 1`,
-                'להקשת שעה מועדפת אחרת הקישו 2', 'לחזרה הקישו 0'], { allowed: '120' });
+                'לשעה הפנויה הקרובה ביותר הקישו 2', 'להקשת שעה מועדפת הקישו 3', 'לחזרה הקישו 0'], { allowed: '1230' });
         }
     }
-    return askTime(n, c, k, duration, limit, prefix);
+    return ask(n, 'tc', { u: c.u, s: k.id, d: duration }, [...prefix,
+        'לשעה הפנויה הקרובה ביותר הקישו 1', 'להקשת שעה מועדפת הקישו 2', 'לחזרה הקישו 0'], { allowed: '120' });
+}
+
+// השעה הפנויה הראשונה (המוקדמת ביותר) בזמן הפתוח
+async function nearest(env, n, c, kids, k, duration) {
+    const { starts } = await freeStarts(env, c, kids, k, duration);
+    if (!starts.length) return kidScreen(n, c, kids, k, [`אין כרגע שעות פנויות ${teacherOf(k)}`]);
+    return offer(n, c, k, duration, starts[0], ['השעה הפנויה הקרובה ביותר']);
 }
 
 function askTime(n, c, k, duration, limit, prefix = []) {
@@ -336,13 +345,22 @@ export async function handleYemot(url, env, pathId) {
         case 'aj': {
             if (!kid || v === '0') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
             if (v === '1') return confirmBooking(env, n, c, kids, kid, step.d, step.x);
+            if (v === '2') return nearest(env, n, c, kids, kid, step.d);
+            const { limit } = await freeStarts(env, c, kids, kid, step.d);
+            return askTime(n, c, kid, step.d, limit);
+        }
+
+        case 'tc': {
+            if (!kid || v === '0') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
+            if (v === '1') return nearest(env, n, c, kids, kid, step.d);
             const { limit } = await freeStarts(env, c, kids, kid, step.d);
             return askTime(n, c, kid, step.d, limit);
         }
 
         case 'tm': {
             if (!kid) return kidsMenu(n, c, kids);
-            const m = /^(\d{2})(\d{2})$/.exec(v);
+            // ימות עשויה לשלוח את השעה עם מפריד (19:30) אחרי ההשמעה והאישור — לוקחים רק ספרות; 730 = 7:30
+            const m = /^(\d{1,2})(\d{2})$/.exec(v.replace(/\D/g, ''));
             let pref = m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null;
             const { starts, limit } = await freeStarts(env, c, kids, kid, step.d);
             if (pref === null) return askTime(n, c, kid, step.d, limit, ['השעה שהוקשה אינה תקינה']);
@@ -350,7 +368,7 @@ export async function handleYemot(url, env, pathId) {
             if (pref < kid.setup.start && pref + 720 < kid.setup.end) pref += 720;   // 0730 -> 19:30
             const exact = starts.includes(pref);
             const pick = exact ? pref : (starts.find(s => s >= pref) ?? starts[starts.length - 1]);
-            return offer(n, c, kid, step.d, pick, [exact ? 'השעה שביקשתם פנויה' : 'השעה שביקשתם תפוסה, השעה הפנויה הקרובה היא']);
+            return offer(n, c, kid, step.d, pick, [exact ? 'השעה שביקשתם פנויה' : 'השעה שביקשתם אינה פנויה, השעה הפנויה הקרובה אליה היא']);
         }
 
         case 'of': {
