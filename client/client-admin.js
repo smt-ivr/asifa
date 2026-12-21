@@ -10,6 +10,7 @@ const tabs = active => `<div class="toolbar" style="margin-bottom:12px">
     <a class="btn ${active === 'tenants' ? 'btn-primary' : 'btn-outline'}" href="#admin"><i class="fas fa-school"></i> מוסדות</a>
     <a class="btn ${active === 'super' ? 'btn-primary' : 'btn-outline'}" href="#admin?tab=super"><i class="fas fa-user-shield"></i> הרשאות מנהל-על</a>
     <a class="btn ${active === 'log' ? 'btn-primary' : 'btn-outline'}" href="#admin?tab=log"><i class="fas fa-history"></i> היסטוריית כניסות</a>
+    <a class="btn ${active === 'errors' ? 'btn-primary' : 'btn-outline'}" href="#admin?tab=errors"><i class="fas fa-exclamation-triangle"></i> שגיאות</a>
     <a class="btn ${active === 'settings' ? 'btn-primary' : 'btn-outline'}" href="#admin?tab=settings"><i class="fas fa-cog"></i> הגדרות ומיילים</a></div>`;
 
 function tenantForm(t = {}) {
@@ -310,11 +311,44 @@ async function renderLog(el) {
                 <td class="ltr num">${esc(l.ip || '')}</td></tr>`).join('')}</tbody></table></div>` : emptyState('fa-history', 'אין כניסות')}</div>`;
 }
 
+// יומן שגיאות: תקלות שרת (אדום) + בעיות בשיחות הטלפון (כתום) — מכל המוסדות
+const LEVELS = { error: ['badge-danger', 'תקלה'], warning: ['badge-warning', 'אזהרה'] };
+const SOURCES = { api: 'אתר', yemot: 'טלפון', 'reg-yemot': 'קו הרשמה' };
+export function errorsTable(d, showTenant) {
+    if (!d.rows.length) return emptyState('fa-check-circle', 'אין שגיאות 👍');
+    return `<div class="table-container"><table class="modern-table"><thead><tr><th>מתי (UTC)</th><th>סוג</th><th>מקור</th>${showTenant ? '<th>מוסד</th>' : ''}<th>מה קרה</th><th></th></tr></thead>
+        <tbody>${d.rows.map(r => `<tr><td class="num">${esc(r.created_at)}</td>
+            <td><span class="badge ${(LEVELS[r.level] || LEVELS.error)[0]}">${(LEVELS[r.level] || LEVELS.error)[1]}</span></td>
+            <td>${esc(SOURCES[r.source] || r.source || '')}</td>${showTenant ? `<td>${esc(r.tenant_name || '')}</td>` : ''}
+            <td>${esc(r.message || '')}</td>
+            <td>${r.details ? `<details><summary class="text-muted" style="cursor:pointer">פרטים</summary><pre dir="ltr" style="white-space:pre-wrap;max-width:520px;font-size:12px">${esc(r.details)}</pre></details>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+async function renderErrors(el, params) {
+    const level = params.level || '';
+    const q = new URLSearchParams(); if (level) q.set('level', level); if (params.tenant_id) q.set('tenant_id', params.tenant_id);
+    const d = await get(`/admin/errors?${q}`);
+    const cnt = k => d.counts[k] || 0;
+    const f = (v, label) => `<a class="btn btn-sm ${level === v ? 'btn-primary' : 'btn-outline'}" href="#admin?tab=errors${v ? `&level=${v}` : ''}">${label}</a>`;
+    el.innerHTML = `${tabs('errors')}
+        <div class="card flush">
+            <div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-exclamation-triangle"></i> יומן שגיאות</h3>
+                <div class="toolbar">${f('', `הכול (${cnt('error') + cnt('warning')})`)}${f('error', `תקלות (${cnt('error')})`)}${f('warning', `אזהרות (${cnt('warning')})`)}
+                <button class="btn btn-sm btn-outline" id="eClear"><i class="fas fa-trash"></i> ניקוי היומן</button></div></div>
+            <p class="text-muted" style="padding:0 16px">תקלה = משהו נשבר בשרת וצריך טיפול. אזהרה = הורה הקיש משהו לא תקין, לא נמצאה ת״ז, או שלא היו שעות פנויות.</p>
+            ${errorsTable(d, true)}</div>`;
+    $('#eClear', el).onclick = async () => {
+        if (!await confirmDialog('ניקוי יומן השגיאות', 'למחוק את כל השגיאות מהיומן?', { danger: true })) return;
+        try { await del('/admin/errors'); ok('היומן נוקה'); renderErrors(el, params); } catch (e) { fail(e.message); }
+    };
+}
+
 export const AdminView = {
     render(el, params) {
         if (params.tenant) return renderAccess(el, params.tenant);
         if (params.tab === 'super') return renderAccess(el, 'super');
         if (params.tab === 'log') return renderLog(el);
+        if (params.tab === 'errors') return renderErrors(el, params);
         if (params.tab === 'settings') return renderSettings(el);
         return renderTenants(el);
     }

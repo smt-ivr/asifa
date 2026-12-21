@@ -31,7 +31,8 @@ import regAiJs from './registration/client/client-reg-ai.js';
 import regOauthJs from './registration/client/client-oauth.js';
 import oauthHtml from './registration/client/oauth.html';
 
-import { CORS, json, errorResponse, notFound } from './http.js';
+import { CORS, json, errorResponse, notFound, ApiError } from './http.js';
+import { logError, adminErrors, clearErrors, tenantErrors } from './errors.js';
 import { ensureSchema } from './migrate.js';
 import { login, loginGoogle, loginOptions, logout, authenticate, requireSuper } from './auth.js';
 import { listTenants, createTenant, updateTenant, deleteTenant, listAccess, createAccess, updateAccess, deleteAccess, loginLog, welcomeEmail, previewTemplate, testMail } from './admin.js';
@@ -82,6 +83,9 @@ const REG_FILES = {
 
 // [שיטה, נתיב, פעולה(request, env, ctx, params, url)] — כולם דורשים כניסה
 const ROUTES = [
+    ['GET', /^\/admin\/errors$/, (r, e, c, p, u) => adminErrors(e, c, u)],
+    ['DELETE', /^\/admin\/errors$/, (r, e, c, p, u) => clearErrors(e, c, u)],
+    ['GET', /^\/errors$/, (r, e, c, p, u) => tenantErrors(e, c, u)],
     ['GET', /^\/auth\/me$/, (r, e, c) => c.user],
     ['POST', /^\/auth\/logout$/, (r, e) => logout(r, e)],
 
@@ -205,6 +209,8 @@ export default {
                 return reg ? await handleRegYemot(url, env, ym[2], ctx) : await handleYemot(url, env, ym[2]);
             } catch (e) {
                 console.error(ym[1], e && e.stack || e);
+                const params = [...url.searchParams.entries()].filter(([k]) => !/token|password/i.test(k)).map(([k, v]) => `${k}=${v}`).join('&');
+                await logError(env, { level: 'error', source: ym[1], tenantId: parseInt(ym[2], 10) || null, message: `תקלה בשיחה: ${e && e.message || e}`, details: `${params}\n\n${e && e.stack || ''}` });
                 if (reg) {
                     // בקו הרישום אין הקראה ממוחשבת — בתקלה עוברים לשלוחת היציאה
                     let folder = '/3';
@@ -245,6 +251,11 @@ export default {
             try {
                 return await handleApi(request, env, path.slice(4), url);
             } catch (e) {
+                // תקלות שרת (לא שגיאות קלט רגילות) נרשמות ביומן השגיאות שבממשק
+                if (!(e instanceof ApiError)) {
+                    const t = parseInt(request.headers.get('X-Tenant') || '', 10) || null;
+                    await logError(env, { level: 'error', source: 'api', tenantId: t, message: `תקלה באתר: ${e && e.message || e}`, details: `${request.method} ${url.pathname}\n\n${e && e.stack || ''}` });
+                }
                 return errorResponse(e);
             }
         }
