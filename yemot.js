@@ -187,8 +187,8 @@ async function startBooking(env, n, c, kids, k, prefix = []) {
     const durs = k.setup.durations;
     if (durs.length > 1) {
         // ברירת מחדל: האורך הקצר. "פגישה של חמש דקות, לאישור הקישו 1, לפגישה של עשר דקות הקישו 2"
-        return ask(n, 'du', { u: c.u, s: k.id }, [...prefix, `הפגישה ל${k.first_name} תהיה של ${speakMinutes(durs[0])}`, 'לאישור הקישו 1',
-            ...durs.slice(1).map((d, i) => `לפגישה של ${speakMinutes(d)} הקישו ${i + 2}`), 'לחזרה הקישו כוכבית'],
+        return ask(n, 'du', { u: c.u, s: k.id }, [...prefix, `פגישה של ${speakMinutes(durs[0])}`, 'לאישור הקישו 1',
+            ...durs.slice(1).map((d, i) => `לקביעת פגישה של ${speakMinutes(d)} הקישו ${i + 2}`), 'לחזרה הקישו כוכבית'],
             { allowed: '*' + durs.map((_, i) => i + 1).join('') });
     }
     return timeChoice(env, n, c, kids, k, durs[0], prefix);
