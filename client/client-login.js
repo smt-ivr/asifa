@@ -39,7 +39,19 @@ async function call(method, path, body, token, timeoutMs = 15000) {
     return data.data;
 }
 
+// הגיעו בלחיצה מהאזור האישי של SMT (smti.uk/my): מחליפים אישור חתום בחיבור רגיל. לא הצליח? נשארים במסך הכניסה הרגיל
+async function smtEnter(project, exchange) {
+  if (location.hash !== '#smt') return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const r = await fetch('/my/api/pass', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to: project }), signal: AbortSignal.timeout(8000) });
+    const { pass } = await r.json();
+    if (pass) await exchange(pass);
+  } catch (e) { /* מסך הכניסה הרגיל */ }
+}
+
 export async function setupLogin(onSuccess) {
+    await smtEnter('asifa', async credential => { const r = await call('POST', '/auth/google', { credential }); saveSession(r.token, r.user); });
     const $ = id => document.getElementById(id);
     const user = $('usernameInput'), pass = $('passwordInput'), btn = $('loginBtn'), msg = $('authMessage');
     const showError = text => { $('loginErrorText').textContent = text; $('loginError').classList.remove('hidden'); };

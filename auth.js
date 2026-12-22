@@ -11,6 +11,7 @@ import { getLocalTime } from './time.js';
 import { ensureTenantSchema } from './tenant_schema.js';
 import { normalizeEmail } from './mail.js';
 import { getConfig } from './settings.js';
+import { smtPass } from './smt-pass.js';
 
 const SESSION_DAYS = 30;
 const MAX_FAILS = 8;   // ניסיונות כושלים מאותה כתובת ברבע שעה
@@ -117,8 +118,11 @@ export async function loginGoogle(request, env) {
     const fails = await env.DB.prepare('SELECT COUNT(*) n FROM login_log WHERE ip = ? AND success = 0 AND created_at > ?').bind(ip, since).first();
     if (fails.n >= MAX_FAILS) throw new ApiError(429, 'too_many_attempts', 'יותר מדי ניסיונות כניסה שגויים. נסו שוב בעוד רבע שעה');
 
-    const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
-    const g = res.ok ? await res.json() : null;
+    let g = await smtPass(credential, 'asifa', cfg.google_client_id);
+    if (!g) {
+        const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+        g = res.ok ? await res.json() : null;
+    }
     if (!g || !g.email || g.aud !== cfg.google_client_id || String(g.email_verified) !== 'true' || Number(g.exp) * 1000 < Date.now()) {
         throw new ApiError(401, 'google_failed', 'האימות מול Google נכשל. נסו שוב');
     }
