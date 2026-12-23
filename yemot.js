@@ -183,17 +183,9 @@ function kidScreen(n, c, kids, k, prefix = []) {
     return ask(n, 'kc', { u: c.u, s: k.id }, parts, { allowed });
 }
 
-// אורך הפגישה: מתחילים ישר בבחירת שעה לאורך הראשון (ברירת המחדל, למשל 5 דקות).
-// בשאלת השעה נאמר איך לעבור לאורך אחר (למשל "לפגישה של 10 דקות הקישו 2 וסולמית")
+// ברירת המחדל (האורך הראשון, נבחר בממשק) — ישר לבחירת שעה; האורך האחר מוצע בתפריט השעה
 async function startBooking(env, n, c, kids, k, prefix = []) {
-    const durs = k.setup.durations;
-    if (durs.length > 1) {
-        // ברירת מחדל: האורך הקצר. "פגישה של חמש דקות, לאישור הקישו 1, לפגישה של עשר דקות הקישו 2"
-        return ask(n, 'du', { u: c.u, s: k.id }, [...prefix, `פגישה של ${speakMinutes(durs[0])}`, 'לאישור הקישו 1',
-            ...durs.slice(1).map((d, i) => `לקביעת פגישה של ${speakMinutes(d)} הקישו ${i + 2}`), 'לחזרה הקישו כוכבית'],
-            { allowed: '*' + durs.map((_, i) => i + 1).join('') });
-    }
-    return timeChoice(env, n, c, kids, k, durs[0], prefix);
+    return timeChoice(env, n, c, kids, k, k.setup.durations[0], prefix);
 }
 
 async function freeStarts(env, c, kids, k, duration) {
@@ -214,8 +206,13 @@ async function timeChoice(env, n, c, kids, k, duration, prefix = []) {
             return offer(n, c, k, duration, pick, [...prefix, `הפגישה הוצעה ${pick === after ? 'מיד אחרי' : 'מיד לפני'} הפגישה של ${sib.first_name}`]);
         }
     }
+    // "פגישה של חמש דקות, נא בחרו את השעה ... לבחירה בפגישה של עשר דקות הקישו 3"
+    const others = k.setup.durations.filter(d => d !== duration);
     return ask(n, 'tc', { u: c.u, s: k.id, d: duration }, [...prefix,
-        'לשעה הפנויה הקרובה ביותר הקישו 1', 'להקשת שעה מועדפת הקישו 2', 'לחזרה הקישו כוכבית'], { allowed: '12*' });
+        others.length ? `פגישה של ${speakMinutes(duration)}, נא בחרו את השעה` : '',
+        'לשעה הפנויה הקרובה ביותר הקישו 1', 'להקשת שעה מועדפת הקישו 2',
+        ...others.map((d, i) => `לבחירה בפגישה של ${speakMinutes(d)} הקישו ${i + 3}`), 'לחזרה הקישו כוכבית'],
+        { allowed: '12*' + others.map((_, i) => i + 3).join('') });
 }
 
 // השעה הפנויה הראשונה (המוקדמת ביותר) בזמן הפתוח
@@ -227,10 +224,7 @@ async function nearest(env, n, c, kids, k, duration) {
 
 // הקשת שעה חכמה: 7 = שבע · 730 = שבע וחצי · 1930 / 0730 — כמו שנוח; מסיימים בסולמית
 function askTime(n, c, k, duration, limit, prefix = []) {
-    const durs = k.setup.durations;
-    const others = durs.map((d, i) => (d === duration ? '' : `לבחירה בפגישה של ${speakMinutes(d)} הקישו ${i + 1} וסולמית`)).filter(Boolean);
     return ask(n, 'tm', { u: c.u, s: k.id, d: duration }, [...prefix,
-        durs.length > 1 ? `פגישה של ${speakMinutes(duration)}` : '',
         `הפגישות ${teacherOf(k)} מתקיימות משעה ${speakTime(k.setup.start)} עד שעה ${speakTime(limit)}`,
         'הקישו את השעה המועדפת עליכם ובסיום סולמית', 'לדוגמה לשבע הקישו שבע וסולמית, לשבע וחצי הקישו שבע שלוש אפס וסולמית', 'לחזרה הקישו כוכבית'],
         { max: 4, min: 1 });
@@ -381,6 +375,10 @@ export async function handleYemot(url, env, pathId) {
         case 'tc': {
             if (!kid || isBack(v)) return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
             if (v === '1') return nearest(env, n, c, kids, kid, step.d);
+            if (v !== '2') {   // מעבר לאורך אחר — ואז שוב בחירת שעה
+                const d = kid.setup.durations.filter(x => x !== step.d)[(parseInt(v, 10) || 0) - 3];
+                if (d) return timeChoice(env, n, c, kids, kid, d);
+            }
             const { limit } = await freeStarts(env, c, kids, kid, step.d);
             return askTime(n, c, kid, step.d, limit);
         }
