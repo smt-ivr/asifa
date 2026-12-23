@@ -16,7 +16,9 @@ import { tables } from './tenant_schema.js';
 const parse = s => { try { const v = JSON.parse(s); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
 
 function cleanDurations(list, label) {
-    const out = [...new Set((Array.isArray(list) ? list : []).map(int).filter(n => n >= 1 && n <= 120))].sort((a, b) => a - b);
+    // האורך הראשון הוא ברירת המחדל (נבחר בממשק); השאר ממוינים
+    const all = [...new Set((Array.isArray(list) ? list : []).map(int).filter(n => n >= 1 && n <= 120))];
+    const out = all.length ? [all[0], ...all.slice(1).sort((a, b) => a - b)] : [];
     if (!out.length) throw badRequest(`יש לבחור לפחות אורך פגישה אחד${label ? ` (${label})` : ''}`);
     return out.slice(0, 8);
 }

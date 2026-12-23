@@ -176,13 +176,10 @@ function kidScreen(n, c, kids, k, prefix = []) {
     return ask(n, 'kc', { u: c.u, s: k.id }, parts, { allowed });
 }
 
+// אורך הפגישה: מתחילים ישר בבחירת שעה לאורך הראשון (ברירת המחדל, למשל 5 דקות).
+// בשאלת השעה נאמר איך לעבור לאורך אחר (למשל "לפגישה של 10 דקות הקישו 2 וסולמית")
 async function startBooking(env, n, c, kids, k, prefix = []) {
-    const durs = k.setup.durations;
-    if (durs.length > 1) {
-        return ask(n, 'du', { u: c.u, s: k.id }, [...prefix, `לקביעת פגישה ל${k.first_name}`, ...durs.map((d, i) => `לפגישה של ${speakMinutes(d)} הקישו ${i + 1}`), 'לחזרה הקישו 0'],
-            { allowed: '0' + durs.map((_, i) => i + 1).join('') });
-    }
-    return timeChoice(env, n, c, kids, k, durs[0], prefix);
+    return timeChoice(env, n, c, kids, k, k.setup.durations[0], prefix);
 }
 
 async function freeStarts(env, c, kids, k, duration) {
@@ -208,10 +205,14 @@ async function timeChoice(env, n, c, kids, k, duration, prefix = []) {
 }
 
 function askTime(n, c, k, duration, limit, prefix = []) {
+    const durs = k.setup.durations;
+    const others = durs.map((d, i) => (d === duration ? '' : `לבחירה בפגישה של ${speakMinutes(d)} הקישו ${i + 1} וסולמית`)).filter(Boolean);
     return ask(n, 'tm', { u: c.u, s: k.id, d: duration }, [...prefix,
+        durs.length > 1 ? `פגישה של ${speakMinutes(duration)}` : '',
         `הפגישות ${teacherOf(k)} מתקיימות משעה ${speakTime(k.setup.start)} עד שעה ${speakTime(limit)}`,
-        'הקישו את השעה המועדפת עליכם בארבע ספרות', 'לדוגמה לשבע וחצי בערב הקישו אחת תשע שלוש אפס'],
-        { max: 4, min: 4, play: 'Time', confirm: true });
+        'הקישו את השעה המועדפת עליכם בארבע ספרות', 'לדוגמה לשבע וחצי בערב הקישו אחת תשע שלוש אפס', ...others],
+        // ספרה אחת = החלפת אורך הפגישה. את השעה עצמה מאשרים אחר כך בהצעת השעה (לאישור הקישו 1)
+        { max: 4, min: 1 });
 }
 
 function offer(n, c, k, duration, start, prefix = []) {
@@ -342,6 +343,12 @@ export async function handleYemot(url, env, pathId) {
 
         case 'tm': {
             if (!kid) return kidsMenu(n, c, kids);
+            if (/^\d$/.test(v)) {   // החלפת אורך הפגישה
+                const d = kid.setup.durations[+v - 1];
+                if (d && d !== step.d) return timeChoice(env, n, c, kids, kid, d);
+                const { limit } = await freeStarts(env, c, kids, kid, step.d);
+                return askTime(n, c, kid, step.d, limit, ['בחירה לא תקינה']);
+            }
             const m = /^(\d{2})(\d{2})$/.exec(v);
             let pref = m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null;
             const { starts, limit } = await freeStarts(env, c, kids, kid, step.d);

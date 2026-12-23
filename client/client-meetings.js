@@ -99,6 +99,8 @@ async function renderDetail(el, id) {
                 <h3><i class="fas fa-stopwatch"></i> אורכי פגישה שההורה יוכל לבחור</h3>
                 <p class="text-muted" style="margin:4px 0 10px">ההורה יבחר אחד מהאורכים המסומנים. בכל כיתה אפשר לצמצם את הבחירה בהמשך.</p>
                 <div id="mDurs">${chips('md', options, m.durations)}</div>
+                <label class="field" style="margin-top:12px;max-width:260px"><span>ברירת המחדל</span><select class="input" id="mDefault"></select>
+                    <small>בטלפון מתחילים באורך הזה; האורך האחר — רק למי שמקיש עליו</small></label>
                 <div class="toolbar" style="margin-top:10px"><input class="input" type="number" min="1" max="120" id="customDur" placeholder="אורך אחר (דקות)" style="width:170px"><button class="btn btn-sm btn-outline" id="addDur"><i class="fas fa-plus"></i> הוספה</button></div>
             </div>
         </div>
@@ -138,7 +140,17 @@ async function renderDetail(el, id) {
     root.addEventListener('input', () => { dirty.v = true; });
     root.addEventListener('change', () => { dirty.v = true; capacity(); });
 
-    const meetingDurs = () => $$('#mDurs input:checked', el).map(i => +i.value);
+    // ברירת המחדל נשלחת ראשונה ברשימה (גם באסיפה וגם בכל כיתה)
+    const defaultFirst = (list, def) => (list.includes(def) ? [def, ...list.filter(d => d !== def).sort((a, b) => a - b)] : [...list].sort((a, b) => a - b));
+    let defDur = m.durations[0];
+    const meetingDurs = () => defaultFirst($$('#mDurs input:checked', el).map(i => +i.value), defDur);
+    const fillDefault = () => {
+        const list = $$('#mDurs input:checked', el).map(i => +i.value).sort((a, b) => a - b);
+        if (!list.includes(defDur)) defDur = list[0];
+        $('#mDefault', el).innerHTML = list.map(d => `<option value="${d}" ${d === defDur ? 'selected' : ''}>${d} דקות</option>`).join('');
+    };
+    fillDefault();
+    $('#mDefault', el).onchange = e => { defDur = +e.target.value; dirty.v = true; };
 
     // חישוב מקום: כמה פגישות נכנסות בשעות לפי האורך הקצר, מול מספר התלמידים
     function capacity() {
@@ -161,6 +173,7 @@ async function renderDetail(el, id) {
 
     // שינוי אורכי האסיפה מעדכן את האפשרויות בכל כיתה
     function refreshClassChips() {
+        fillDefault();
         const md = meetingDurs();
         $$('.class-row[data-class]', el).forEach(row => {
             const cur = $$('.cr-durs input:checked', row).map(i => +i.value);
@@ -202,7 +215,7 @@ async function renderDetail(el, id) {
             class_id: +r.dataset.class,
             start_time: r.querySelector('.cr-start').value,
             end_time: r.querySelector('.cr-end').value,
-            durations: $$('.cr-durs input:checked', r).map(i => +i.value)
+            durations: defaultFirst($$('.cr-durs input:checked', r).map(i => +i.value), durations[0])
         }));
         try {
             const phoneStatus = ($('input[name=mPhone]:checked', el) || {}).value;
