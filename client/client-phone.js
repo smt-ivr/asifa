@@ -5,7 +5,7 @@
 import { get, put, esc, $, $$, ok, fail, phoneFmt, emptyState } from './client-app.js';
 import { errorsTable } from './client-admin.js';
 
-const ACTIONS = { call: 'שיחה נכנסת', book: 'קביעת פגישה', cancel: 'ביטול פגישה', absent: 'לא נוכל להגיע', link_phone: 'שמירת מספר', bad_id: 'ת״ז לא נמצאה' };
+const ACTIONS = { call: 'שיחה נכנסת', book: 'קביעת פגישה', cancel: 'ביטול פגישה', absent: 'לא נוכל להגיע', id_login: 'כניסה עם ת״ז', link_phone: 'שמירת מספר חדש', bad_id: 'ת״ז לא נמצאה' };
 const TEXTS = [
     ['welcome_text', 'פתיחה', 'מוקרא בתחילת השיחה, לפני "שלום" ושם ההורה. {מוסד} = שם המוסד'],
     ['closed_text', 'כשאין אסיפה פעילה בטלפון', ''],

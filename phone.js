@@ -21,7 +21,7 @@ export const PHONE_DEFAULTS = {
     closed_text: 'כרגע אין אסיפת הורים פתוחה להרשמה',
     locked_text: 'ההרשמה לאסיפה נסגרה',
     locked_note: '',
-    unknown_text: 'המספר שלכם אינו רשום במערכת',
+    unknown_text: 'המספר שממנו התקשרתם אינו רשום במערכת',
     allow_id_login: true,
     allow_save_phone: true,
     allow_absence: true,

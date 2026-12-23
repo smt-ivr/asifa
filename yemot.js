@@ -43,6 +43,8 @@ function ask(n, stage, c, parts, { max = 1, min = '', allowed = '', play = 'NO',
 }
 // חזרה: כוכבית (וגם 0, למי שרגיל)
 const isBack = v => v === '*' || v === '0' || /^\*+$/.test(v);
+// הקשת תעודת זהות: ההורה שומע את הספרות שהקיש ומאשר
+const askId = (n, parts, tries = 0) => ask(n, 'id', { x: tries }, parts, { max: 9, min: 5, play: 'Digits', confirm: true });
 const bye = (...parts) => text(`id_list_message=${prompt(parts)}&go_to_folder=hangup`);
 
 function lastStep(url) {
@@ -109,6 +111,7 @@ async function loadFamily(env, c, extraId) {
         LEFT JOIN ${t.bookings} b ON b.meeting_id = ?1 AND b.student_id = s.id
         LEFT JOIN ${t.absences} a ON a.meeting_id = ?1 AND a.student_id = s.id
         WHERE s.id IN (SELECT student_id FROM ${t.phones} WHERE phone = ?2) OR s.id = ?3
+           OR s.id IN (SELECT student_id FROM ${t.phones} WHERE phone IN (SELECT phone FROM ${t.phones} WHERE student_id = ?3))
         ORDER BY cl.sort_order, cl.name, s.first_name`).bind(c.meeting.id, c.phone || '-', extraId || 0).all();
     const kids = results.map(r => ({ ...r, setup: setupFromRow(r), booking: r.b_id ? { id: r.b_id, start_min: r.b_start, duration: r.b_duration } : null, absent: !!r.a_id }));
     c.fam = { key: extraId || 0, kids };
@@ -298,7 +301,8 @@ export async function handleYemot(url, env, pathId) {
         const kids = await loadFamily(env, c, 0);
         if (!kids.length) {
             if (!settings.allow_id_login) return bye(welcome, settings.unknown_text, 'נא לפנות למזכירות המוסד');
-            return ask(n, 'id', {}, [welcome, c.phone ? settings.unknown_text : '', 'נא הקישו את מספר תעודת הזהות של התלמיד ובסיומו סולמית'], { max: 9, min: 5 });
+            return askId(n, [welcome, c.phone ? settings.unknown_text : 'המספר שלכם חסוי ולכן לא ניתן לזהות אתכם לפי הטלפון',
+                'כדי להמשיך נא הקישו את מספר תעודת הזהות של אחד מילדיכם הלומדים במוסד ובסיומו סולמית']);
         }
         return enter(env, n, c, kids, [welcome, greeting(kids)]);
     }
@@ -315,11 +319,13 @@ export async function handleYemot(url, env, pathId) {
                 await log(env, c, 'bad_id', null, v);
                 await warn(env, c, 'תעודת זהות לא נמצאה', `הוקש: ${v}`);
                 if (step.x >= 2) return bye('מספר תעודת הזהות לא נמצא', 'נא לפנות למזכירות המוסד', 'להתראות');
-                return ask(n, 'id', { x: step.x + 1 }, ['מספר תעודת הזהות לא נמצא', 'נא הקישו שוב את מספר תעודת הזהות ובסיומו סולמית'], { max: 9, min: 5 });
+                return askId(n, ['מספר תעודת הזהות שהוקש אינו רשום במערכת', 'נא הקישו שוב את מספר תעודת הזהות של התלמיד, כולל ספרת הביקורת, ובסיומו סולמית'], step.x + 1);
             }
-            if (!setup) return bye(`הכיתה של ${s.first_name} אינה משתתפת באסיפה הנוכחית`, 'להתראות');
+            if (!setup) return bye(`הכיתה של ${s.first_name} אינה משתתפת באסיפה הנוכחית`, 'נא לפנות למזכירות המוסד', 'להתראות');
+            await log(env, c, 'id_login', s.id);
             if (c.phone && settings.allow_save_phone) {
-                return ask(n, 'sv', { u: s.id }, [`זוהה התלמיד ${s.first_name} ${s.last_name}`, 'לשמירת מספר הטלפון שלכם כדי שתזוהו אוטומטית בפעם הבאה הקישו 1', 'להמשך בלי לשמור הקישו 2'], { allowed: '12' });
+                return ask(n, 'sv', { u: s.id }, [`זוהה התלמיד ${s.first_name} ${s.last_name}`,
+                    'כדי שבשיחות הבאות תזוהו אוטומטית, לשמירת מספר הטלפון שממנו אתם מתקשרים כטלפון של ההורים הקישו 1', 'להמשך בלי לשמור הקישו 2'], { allowed: '12' });
             }
             c.u = s.id;
             c.fam = null;
@@ -328,12 +334,12 @@ export async function handleYemot(url, env, pathId) {
 
         case 'sv': {
             if (v === '1' && c.phone) {
-                await linkPhone(env, t, step.u, c.phone);
-                await log(env, c, 'link_phone', step.u);
+                for (const k of kids) await linkPhone(env, t, k.id, c.phone);   // לכל הילדים במשפחה
+                await log(env, c, 'link_phone', step.u, kids.map(k => k.first_name).join(', '));
                 c.u = 0;
                 c.fam = null;
                 const fam = await loadFamily(env, c, 0);
-                return enter(env, n, c, fam, ['המספר נשמר', greeting(fam)]);
+                return enter(env, n, c, fam, ['מספר הטלפון נשמר בהצלחה, מעתה תזוהו אוטומטית', greeting(fam)]);
             }
             return enter(env, n, c, kids, [greeting(kids)]);
         }
