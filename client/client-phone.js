@@ -3,6 +3,7 @@
 //  מוצג למנהל-על תמיד, ולמוסד רק אם הוגדר שהמוסד מנהל את הטלפון בעצמו
 // ============================================================
 import { get, put, esc, $, $$, ok, fail, phoneFmt, emptyState } from './client-app.js';
+import { errorsTable } from './client-admin.js';
 
 const ACTIONS = { call: 'שיחה נכנסת', book: 'קביעת פגישה', cancel: 'ביטול פגישה', absent: 'לא נוכל להגיע', link_phone: 'שמירת מספר', bad_id: 'ת״ז לא נמצאה' };
 const TEXTS = [
@@ -22,7 +23,7 @@ const FLAGS = [
 
 export const PhoneView = {
     async render(el) {
-        const [d, calls] = await Promise.all([get('/phone-settings'), get('/calls').catch(() => [])]);
+        const [d, calls, errs] = await Promise.all([get('/phone-settings'), get('/calls').catch(() => []), get('/errors').catch(() => ({ rows: [], counts: {} }))]);
         const s = d.settings;
         el.innerHTML = `
             <div class="page-head"><div><h2><i class="fas fa-phone-alt"></i> הגדרות הקו הטלפוני</h2><p>מה ההורים שומעים ומה מותר להם בטלפון. פתיחת ההרשמה וקדימות — בהגדרות האסיפה</p></div>
@@ -59,6 +60,10 @@ export const PhoneView = {
                 <tbody>${calls.map(l => `<tr><td class="num">${esc(l.created_at)}</td><td><span class="ltr">${l.phone ? phoneFmt(l.phone) : 'חסוי'}</span></td>
                     <td>${esc(ACTIONS[l.action] || l.action)}</td><td>${l.first_name ? esc(`${l.first_name} ${l.last_name}`) : ''}</td><td class="text-muted">${esc(l.details || '')}</td></tr>`).join('')}</tbody></table></div>`
                     : emptyState('fa-phone-slash', 'עדיין לא היו שיחות')}
+            </div>
+            <div class="card flush" style="margin-top:16px">
+                <div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-exclamation-triangle"></i> שגיאות ובעיות בשיחות</h3><span class="text-muted">${errs.rows.length} אחרונות</span></div>
+                ${errorsTable(errs, false)}
             </div>`;
 
         $('#pCopy', el).onclick = () => navigator.clipboard.writeText(d.api_url).then(() => ok('הקישור הועתק'));

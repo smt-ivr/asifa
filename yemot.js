@@ -19,13 +19,14 @@
 //  טקסט (t-) בלי נקודה ומקף. ניתוק: hangup=yes — עונים ריק.
 //
 //  שלבים:  id ת"ז · sv שמירת מספר · ks בחירת ילד · kc מסך ילד · du אורך · aj מיד אחרי האח
-//          tm הקשת שעה · of הצעת שעה · ab אישור "לא נוכל להגיע" · cx אישור ביטול
+//          tc הפנויה הקרובה / שעה מועדפת · tm הקשת שעה · of הצעת שעה · ab אישור "לא נוכל להגיע" · cx אישור ביטול
 // ============================================================
 import { getLocalTime } from './time.js';
 import { tables, ensureTenantSchema } from './tenant_schema.js';
 import { phoneSettings, normalizeDid } from './phone.js';
 import { normalizePhone } from './students.js';
 import { classSetup, setupFromRow, availableStarts, book, cancelBooking, markAbsent, windowEnd } from './bookings.js';
+import { logError } from './errors.js';
 
 const text = body => new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 const TIMEOUT = 10;
@@ -38,8 +39,10 @@ const prompt = parts => parts.flat().filter(Boolean)
 // שדות read להקשה: שם, ערך קיים, מקס, מינ, זמן המתנה, השמעה, חסימת *, חסימת 0, החלפה, מקשים מותרים, חזרות, ריק, ערך ריק, מקלדת, אישור
 function ask(n, stage, c, parts, { max = 1, min = '', allowed = '', play = 'NO', confirm = false } = {}) {
     const name = `a${n}_${stage}_${c.s || 0}_${c.d || 0}_${c.x || 0}_${c.u || 0}`;
-    return text(`read=${prompt(parts)}=${name},,${max || ''},${min},${TIMEOUT},${play},yes,,,${allowed},2,,,,${confirm ? '' : 'no'}`);
+    return text(`read=${prompt(parts)}=${name},,${max || ''},${min},${TIMEOUT},${play},,,,${allowed},2,,,,${confirm ? '' : 'no'}`);
 }
+// חזרה: כוכבית (וגם 0, למי שרגיל)
+const isBack = v => v === '*' || v === '0' || /^\*+$/.test(v);
 const bye = (...parts) => text(`id_list_message=${prompt(parts)}&go_to_folder=hangup`);
 
 function lastStep(url) {
@@ -76,9 +79,8 @@ function dateParts(dateStr) {
 const dateTimeParts = s => [...dateParts(s.slice(0, 10)), `בשעה ${speakTime(+s.slice(11, 13) * 60 + +s.slice(14, 16))}`];
 
 // "כיתה ד׳" -> "כיתה דלת"
-const LETTERS = { 'א': 'אלף', 'ב': 'בית', 'ג': 'גימל', 'ד': 'דלת', 'ה': 'הא', 'ו': 'וו', 'ז': 'זין', 'ח': 'חית', 'ט': 'טית', 'י': 'יוד', 'יא': 'יוד אלף', 'יב': 'יוד בית', 'יג': 'יוד גימל', 'יד': 'יוד דלת' };
-const spokenClass = name => String(name || '').replace(/(^|\s)([א-ת]{1,2})(?:['׳"״])?(?=\s|$)/g, (m, sp, l) => (LETTERS[l] ? `${sp}${LETTERS[l]}` : m));
-const kidLabel = k => `${k.first_name}${k.class_name ? ` מ${spokenClass(k.class_name)}` : ''}`;
+// "לאלחנן מכיתה ז" — שם הכיתה כפי שהוא (הגרש מוסר בהקראה)
+const kidLabel = k => `${k.first_name}${k.class_name ? ` מ${k.class_name}` : ''}`;
 const teacherOf = k => (k.teacher_name ? `אצל המלמד ${k.teacher_name}` : '');
 
 // ---------- נתונים ----------
@@ -126,6 +128,11 @@ function regState(meeting, kidsCount) {
     return { state: 'open' };
 }
 
+// בעיה בשיחה -> יומן השגיאות שבממשק (עם הטלפון והשלב)
+async function warn(env, c, message, details = '') {
+    await logError(env, { level: 'warning', source: 'yemot', tenantId: c.tenant.id, message, details: `טלפון: ${c.phone || 'חסוי'} · שיחה: ${c.callId || ''}${details ? ` · ${details}` : ''}` });
+}
+
 async function log(env, c, action, studentId = null, details = null) {
     try {
         await env.DB.prepare(`INSERT INTO ${c.t.calls} (phone, call_id, action, student_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
@@ -170,7 +177,7 @@ function kidScreen(n, c, kids, k, prefix = []) {
     if (c.reg.state === 'locked') parts.push(c.settings.locked_text, c.settings.locked_note);
     parts.push(...acts.map(a => a.label));
     let allowed = acts.map(a => a.key).join('');
-    if (kids.length > 1) { parts.push('לחזרה לבחירת ילד הקישו 0'); allowed += '0'; }
+    if (kids.length > 1) { parts.push('לחזרה לבחירת ילד הקישו כוכבית'); allowed += '*'; }
     parts.push('לסיום הקישו 9');
     allowed += '9';
     return ask(n, 'kc', { u: c.u, s: k.id }, parts, { allowed });
@@ -179,7 +186,14 @@ function kidScreen(n, c, kids, k, prefix = []) {
 // אורך הפגישה: מתחילים ישר בבחירת שעה לאורך הראשון (ברירת המחדל, למשל 5 דקות).
 // בשאלת השעה נאמר איך לעבור לאורך אחר (למשל "לפגישה של 10 דקות הקישו 2 וסולמית")
 async function startBooking(env, n, c, kids, k, prefix = []) {
-    return timeChoice(env, n, c, kids, k, k.setup.durations[0], prefix);
+    const durs = k.setup.durations;
+    if (durs.length > 1) {
+        // ברירת מחדל: האורך הקצר. "פגישה של חמש דקות, לאישור הקישו 1, לפגישה של עשר דקות הקישו 2"
+        return ask(n, 'du', { u: c.u, s: k.id }, [...prefix, `פגישה של ${speakMinutes(durs[0])}`, 'לאישור הקישו 1',
+            ...durs.slice(1).map((d, i) => `לקביעת פגישה של ${speakMinutes(d)} הקישו ${i + 2}`), 'לחזרה הקישו כוכבית'],
+            { allowed: '*' + durs.map((_, i) => i + 1).join('') });
+    }
+    return timeChoice(env, n, c, kids, k, durs[0], prefix);
 }
 
 async function freeStarts(env, c, kids, k, duration) {
@@ -196,29 +210,50 @@ async function timeChoice(env, n, c, kids, k, duration, prefix = []) {
         const after = sib.booking.start_min + sib.booking.duration, before = sib.booking.start_min - duration;
         const pick = starts.includes(after) ? after : starts.includes(before) ? before : null;
         if (pick !== null) {
-            return ask(n, 'aj', { u: c.u, s: k.id, d: duration, x: pick }, [...prefix,
-                `לפגישה ל${k.first_name} ${pick === after ? 'מיד אחרי' : 'מיד לפני'} הפגישה של ${sib.first_name}, בשעה ${speakTime(pick)}, הקישו 1`,
-                'להקשת שעה מועדפת אחרת הקישו 2', 'לחזרה הקישו 0'], { allowed: '120' });
+            // משריינים אוטומטית ליד הפגישה של האח — ההורה רק מאשר (או מבקש שעה אחרת)
+            return offer(n, c, k, duration, pick, [...prefix, `הפגישה הוצעה ${pick === after ? 'מיד אחרי' : 'מיד לפני'} הפגישה של ${sib.first_name}`]);
         }
     }
-    return askTime(n, c, k, duration, limit, prefix);
+    return ask(n, 'tc', { u: c.u, s: k.id, d: duration }, [...prefix,
+        'לשעה הפנויה הקרובה ביותר הקישו 1', 'להקשת שעה מועדפת הקישו 2', 'לחזרה הקישו כוכבית'], { allowed: '12*' });
 }
 
+// השעה הפנויה הראשונה (המוקדמת ביותר) בזמן הפתוח
+async function nearest(env, n, c, kids, k, duration) {
+    const { starts } = await freeStarts(env, c, kids, k, duration);
+    if (!starts.length) return kidScreen(n, c, kids, k, [`אין כרגע שעות פנויות ${teacherOf(k)}`]);
+    return offer(n, c, k, duration, starts[0], ['השעה הפנויה הקרובה ביותר']);
+}
+
+// הקשת שעה חכמה: 7 = שבע · 730 = שבע וחצי · 1930 / 0730 — כמו שנוח; מסיימים בסולמית
 function askTime(n, c, k, duration, limit, prefix = []) {
     const durs = k.setup.durations;
     const others = durs.map((d, i) => (d === duration ? '' : `לבחירה בפגישה של ${speakMinutes(d)} הקישו ${i + 1} וסולמית`)).filter(Boolean);
     return ask(n, 'tm', { u: c.u, s: k.id, d: duration }, [...prefix,
         durs.length > 1 ? `פגישה של ${speakMinutes(duration)}` : '',
         `הפגישות ${teacherOf(k)} מתקיימות משעה ${speakTime(k.setup.start)} עד שעה ${speakTime(limit)}`,
-        'הקישו את השעה המועדפת עליכם בארבע ספרות', 'לדוגמה לשבע וחצי בערב הקישו אחת תשע שלוש אפס', ...others],
-        // ספרה אחת = החלפת אורך הפגישה. את השעה עצמה מאשרים אחר כך בהצעת השעה (לאישור הקישו 1)
+        'הקישו את השעה המועדפת עליכם ובסיום סולמית', 'לדוגמה לשבע הקישו שבע וסולמית, לשבע וחצי הקישו שבע שלוש אפס וסולמית', 'לחזרה הקישו כוכבית'],
         { max: 4, min: 1 });
+}
+
+// "7" -> 7:00 · "730" -> 7:30 · "1930" / "19:30" -> 19:30. ערב לפי שעות הכיתה (7 בכיתה של 19:00-21:00 = 19:00)
+function parseTime(v, setup) {
+    const d = String(v || '').replace(/\D/g, '');
+    let h, m;
+    if (d.length === 1 || d.length === 2) { h = +d; m = 0; }
+    else if (d.length === 3) { h = +d[0]; m = +d.slice(1); }
+    else if (d.length === 4) { h = +d.slice(0, 2); m = +d.slice(2); }
+    else return null;
+    if (h > 23 || m > 59) return null;
+    let t = h * 60 + m;
+    if (t < setup.start && t + 720 <= setup.end) t += 720;
+    return t;
 }
 
 function offer(n, c, k, duration, start, prefix = []) {
     return ask(n, 'of', { u: c.u, s: k.id, d: duration, x: start }, [...prefix,
         `ל${k.first_name} ${teacherOf(k)}`, ...dateParts(c.meeting.meeting_date), `בשעה ${speakTime(start)}`, `למשך ${speakMinutes(duration)}`,
-        'לאישור הפגישה הקישו 1', 'לשעה הפנויה הבאה הקישו 2', 'להקשת שעה אחרת הקישו 3', 'לחזרה הקישו 0'], { allowed: '1230' });
+        'לאישור הפגישה הקישו 1', 'לשעה הפנויה הבאה הקישו 2', 'להקשת שעה אחרת הקישו 3', 'לחזרה הקישו כוכבית'], { allowed: '123*' });
 }
 
 async function studentByIdNumber(env, t, idNumber) {
@@ -284,6 +319,7 @@ export async function handleYemot(url, env, pathId) {
             const setup = s && s.class_id ? await classSetup(env, tenant.id, c.meeting.id, s.class_id) : null;
             if (!s) {
                 await log(env, c, 'bad_id', null, v);
+                await warn(env, c, 'תעודת זהות לא נמצאה', `הוקש: ${v}`);
                 if (step.x >= 2) return bye('מספר תעודת הזהות לא נמצא', 'נא לפנות למזכירות המוסד', 'להתראות');
                 return ask(n, 'id', { x: step.x + 1 }, ['מספר תעודת הזהות לא נמצא', 'נא הקישו שוב את מספר תעודת הזהות ובסיומו סולמית'], { max: 9, min: 5 });
             }
@@ -311,57 +347,64 @@ export async function handleYemot(url, env, pathId) {
         case 'ks': {
             if (v === '9') return finish(c, kids);
             const k = kids[(parseInt(v, 10) || 0) - 1];
-            if (!k) return kidsMenu(n, c, kids, ['בחירה לא תקינה']);
+            if (!k) { await warn(env, c, 'בחירה לא תקינה בבחירת ילד', `הוקש: ${v}`); return kidsMenu(n, c, kids, ['בחירה לא תקינה']); }
             return kidScreen(n, c, kids, k);
         }
 
         case 'kc': {
             if (!kid) return kidsMenu(n, c, kids);
             if (v === '9') return finish(c, kids);
-            if (v === '0') return kidsMenu(n, c, kids);
+            if (isBack(v)) return kidsMenu(n, c, kids);
             const act = kidActions(c, kid).find(a => a.key === v);
-            if (!act) return kidScreen(n, c, kids, kid, ['בחירה לא תקינה']);
+            if (!act) { await warn(env, c, 'בחירה לא תקינה במסך הילד', `הוקש: ${v}`); return kidScreen(n, c, kids, kid, ['בחירה לא תקינה']); }
             if (act.act === 'book') return startBooking(env, n, c, kids, kid);
-            if (act.act === 'cancel') return ask(n, 'cx', { u: c.u, s: kid.id }, [`לאישור ביטול הפגישה של ${kid.first_name} בשעה ${speakTime(kid.booking.start_min)} הקישו 1`, 'לחזרה הקישו 0'], { allowed: '10' });
+            if (act.act === 'cancel') return ask(n, 'cx', { u: c.u, s: kid.id }, [`לאישור ביטול הפגישה של ${kid.first_name} בשעה ${speakTime(kid.booking.start_min)} הקישו 1`, 'לחזרה הקישו כוכבית'], { allowed: '1*' });
             return ask(n, 'ab', { u: c.u, s: kid.id }, [kid.booking ? `שימו לב, הפגישה של ${kid.first_name} תבוטל` : '',
-                `לאישור שלא תוכלו להגיע לגבי ${kid.first_name}, והמלמד ייצור עמכם קשר, הקישו 1`, 'לחזרה הקישו 0'], { allowed: '10' });
+                `לאישור שלא תוכלו להגיע לגבי ${kid.first_name}, והמלמד ייצור עמכם קשר, הקישו 1`, 'לחזרה הקישו כוכבית'], { allowed: '1*' });
         }
 
         case 'du': {
-            if (!kid || v === '0') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
+            if (!kid || isBack(v)) return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
             const d = kid.setup.durations[(parseInt(v, 10) || 0) - 1];
             if (!d) return startBooking(env, n, c, kids, kid, ['בחירה לא תקינה']);
             return timeChoice(env, n, c, kids, kid, d);
         }
 
         case 'aj': {
-            if (!kid || v === '0') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
+            if (!kid || isBack(v)) return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
             if (v === '1') return confirmBooking(env, n, c, kids, kid, step.d, step.x);
+            if (v === '2') return nearest(env, n, c, kids, kid, step.d);
+            const { limit } = await freeStarts(env, c, kids, kid, step.d);
+            return askTime(n, c, kid, step.d, limit);
+        }
+
+        case 'tc': {
+            if (!kid || isBack(v)) return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
+            if (v === '1') return nearest(env, n, c, kids, kid, step.d);
             const { limit } = await freeStarts(env, c, kids, kid, step.d);
             return askTime(n, c, kid, step.d, limit);
         }
 
         case 'tm': {
             if (!kid) return kidsMenu(n, c, kids);
-            if (/^\d$/.test(v)) {   // החלפת אורך הפגישה
-                const d = kid.setup.durations[+v - 1];
-                if (d && d !== step.d) return timeChoice(env, n, c, kids, kid, d);
-                const { limit } = await freeStarts(env, c, kids, kid, step.d);
-                return askTime(n, c, kid, step.d, limit, ['בחירה לא תקינה']);
-            }
-            const m = /^(\d{2})(\d{2})$/.exec(v);
-            let pref = m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null;
+            if (isBack(v)) return kidScreen(n, c, kids, kid);
+            const pref = parseTime(v, kid.setup);
             const { starts, limit } = await freeStarts(env, c, kids, kid, step.d);
-            if (pref === null) return askTime(n, c, kid, step.d, limit, ['השעה שהוקשה אינה תקינה']);
-            if (!starts.length) return kidScreen(n, c, kids, kid, [`אין כרגע שעות פנויות ${teacherOf(kid)}`]);
-            if (pref < kid.setup.start && pref + 720 < kid.setup.end) pref += 720;   // 0730 -> 19:30
+            if (pref === null) {
+                await warn(env, c, 'שעה לא תקינה בהקשה', `הוקש: ${v}`);
+                return askTime(n, c, kid, step.d, limit, ['השעה שהוקשה אינה תקינה']);
+            }
+            if (!starts.length) {
+                await warn(env, c, `אין שעות פנויות ב${kid.class_name}`, `תלמיד: ${kid.first_name} ${kid.last_name}`);
+                return kidScreen(n, c, kids, kid, [`אין כרגע שעות פנויות ${teacherOf(kid)}`]);
+            }
             const exact = starts.includes(pref);
             const pick = exact ? pref : (starts.find(s => s >= pref) ?? starts[starts.length - 1]);
-            return offer(n, c, kid, step.d, pick, [exact ? 'השעה שביקשתם פנויה' : 'השעה שביקשתם תפוסה, השעה הפנויה הקרובה היא']);
+            return offer(n, c, kid, step.d, pick, [exact ? 'השעה שביקשתם פנויה' : 'השעה שביקשתם אינה פנויה, השעה הפנויה הקרובה אליה היא']);
         }
 
         case 'of': {
-            if (!kid || v === '0') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
+            if (!kid || isBack(v)) return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
             if (v === '1') return confirmBooking(env, n, c, kids, kid, step.d, step.x);
             const { starts, limit } = await freeStarts(env, c, kids, kid, step.d);
             if (v === '3') return askTime(n, c, kid, step.d, limit);
