@@ -300,6 +300,9 @@ export async function handleYemot(url, env, pathId) {
         const welcome = settings.welcome_text.replace(/\{מוסד\}/g, tenant.name);
         const kids = await loadFamily(env, c, 0);
         if (!kids.length) {
+            // המספר רשום, אבל רק לילדים בכיתות שלא משתתפות באסיפה (למשל פעוטון / גן)
+            const known = c.phone ? await env.DB.prepare(`SELECT 1 FROM ${t.phones} WHERE phone = ? LIMIT 1`).bind(c.phone).first() : null;
+            if (known) return bye(welcome, 'לא נמצאו פגישות לקביעה עבור ילדיכם', 'לפרטים נוספים נא לפנות למזכירות המוסד', 'להתראות');
             if (!settings.allow_id_login) return bye(welcome, settings.unknown_text, 'נא לפנות למזכירות המוסד');
             return askId(n, [welcome, c.phone ? settings.unknown_text : 'המספר שלכם חסוי ולכן לא ניתן לזהות אתכם לפי הטלפון',
                 'כדי להמשיך נא הקישו את מספר תעודת הזהות של אחד מילדיכם הלומדים במוסד ובסיומו סולמית']);
@@ -321,7 +324,7 @@ export async function handleYemot(url, env, pathId) {
                 if (step.x >= 2) return bye('מספר תעודת הזהות לא נמצא', 'נא לפנות למזכירות המוסד', 'להתראות');
                 return askId(n, ['מספר תעודת הזהות שהוקש אינו רשום במערכת', 'נא הקישו שוב את מספר תעודת הזהות של התלמיד, כולל ספרת הביקורת, ובסיומו סולמית'], step.x + 1);
             }
-            if (!setup) return bye(`הכיתה של ${s.first_name} אינה משתתפת באסיפה הנוכחית`, 'נא לפנות למזכירות המוסד', 'להתראות');
+            if (!setup) return bye(`לא נמצאו פגישות לקביעה עבור ${s.first_name}`, 'לפרטים נוספים נא לפנות למזכירות המוסד', 'להתראות');
             await log(env, c, 'id_login', s.id);
             if (c.phone && settings.allow_save_phone) {
                 return ask(n, 'sv', { u: s.id }, [`זוהה התלמיד ${s.first_name} ${s.last_name}`,
