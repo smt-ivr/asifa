@@ -26,7 +26,6 @@ const MAX_UPLOAD = 8 * 1024 * 1024;
 
 // ---------- רשימת הקטעים ----------
 // [קבוצה, היכן נשמע, [קטעים]]  — קטע = מילים קבועות. משתנים (שמות, ספרות) לא כאן.
-const HOUR_WORDS = ['אחת', 'שתיים', 'שלוש', 'ארבע', 'חמש', 'שש', 'שבע', 'שמונה', 'תשע', 'עשר', 'אחת עשרה', 'שתים עשרה'];
 export const GROUPS = [
     ['פתיחה וזיהוי', 'תחילת השיחה', [
         'שלום', 'שלום למשפחת',
@@ -74,13 +73,8 @@ export const GROUPS = [
         'הפגישה של', 'בוטלה'
     ]],
     ['סיום', 'סוף השיחה', ['תודה ולהתראות', 'להתראות']],
-    ['ימים ושעות', 'בכל הקראת תאריך ושעה', [
-        'ביום', 'ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת', 'בשעה',
-        ...HOUR_WORDS, ...HOUR_WORDS.map(h => `רבע ל${h}`), 'ורבע', 'וחצי',
-        'וחמש', 'ועשר', 'ועשרים', 'ועשרים וחמש', 'ושלושים וחמש', 'וארבעים', 'וחמישים', 'וחמישים וחמש',
-        'דקות', 'דקה אחת', 'שתי דקות', 'חמש עשרה', 'עשרים', 'עשרים וחמש', 'שלושים'
-    ]],
-    ['ספרות', 'במספרי מקשים ("הקישו 3")', ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']]
+    // המספרים, השעות והספרות לא מוקלטים — ימות משמיעה אותם בשפת השלוחה (language=de = יידיש)
+    ['ימים', 'בהקראת תאריך ושעה', ['ביום', 'ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת', 'בשעה', 'דקות', 'דקה']]
 ];
 
 // הטקסטים שהמוסד עורך במסך הטלפון — ההקלטה שלהם לפי הנוסח שהיה בזמן ההקלטה
@@ -123,30 +117,82 @@ function recordedPhrases(tenant) {
     return out.sort((a, b) => b[0].length - a[0].length);
 }
 
-// "t-לבחירת אלחנן הקישו 1" -> f-/folder/asifa_pX . t-אלחנן . f-...הקישו . f-...1
+// ---------- מספרים: ימות משמיעה אותם בשפת השלוחה ----------
+// yemot.js אומר שעות ומספרים במילים ("שבע ועשר דקות") — כאן הם חוזרים למספרים (n-7 . n-10)
+const UNITS = ['', 'אחת', 'שתיים', 'שלוש', 'ארבע', 'חמש', 'שש', 'שבע', 'שמונה', 'תשע'];
+const TEENS = ['עשר', 'אחת עשרה', 'שתים עשרה', 'שלוש עשרה', 'ארבע עשרה', 'חמש עשרה', 'שש עשרה', 'שבע עשרה', 'שמונה עשרה', 'תשע עשרה'];
+const TENS = ['', '', 'עשרים', 'שלושים', 'ארבעים', 'חמישים'];
+const NUM = new Map();
+for (let n = 1; n < 60; n++) NUM.set(n < 10 ? UNITS[n] : n < 20 ? TEENS[n - 10] : (n % 10 ? `${TENS[Math.floor(n / 10)]} ו${UNITS[n % 10]}` : TENS[n / 10]), n);
+NUM.set('שתי', 2).set('שתים', 2);
+const TIME_AFTER = new Set(['בשעה', 'משעה', 'שעה']);
+const UNIT = new Set(['דקות', 'דקה']);
+
+// מספר במילים שמתחיל ב-toks[i] ("עשרים וחמש", "ועשר" כשמותר ו בהתחלה) -> [ערך, כמה מילים]
+function numAt(toks, i, vav = false) {
+    for (let len = 3; len >= 1; len--) {
+        if (i + len > toks.length) continue;
+        const w = toks.slice(i, i + len);
+        if (vav) { if (!w[0].startsWith('ו') || w[0].length < 2) continue; w[0] = w[0].slice(1); }
+        const v = NUM.get(w.join(' '));
+        if (v) return [v, len];
+    }
+    return null;
+}
+
+// שעה אחרי "בשעה": "שבע" · "שבע ורבע" · "שבע וחצי" · "שבע ועשר דקות" · "רבע לשמונה"
+function timeAt(toks, i) {
+    if (toks[i] === 'רבע' && toks[i + 1] && toks[i + 1].startsWith('ל')) {
+        const t = [toks[i + 1].slice(1), ...toks.slice(i + 2)];
+        const h = numAt(t, 0);
+        if (h && h[0] <= 12) return [[h[0] === 1 ? 12 : h[0] - 1, 45], 1 + h[1]];
+    }
+    const h = numAt(toks, i);
+    if (!h || h[0] > 12) return null;
+    let j = i + h[1], m = 0;
+    if (toks[j] === 'ורבע') { m = 15; j++; }
+    else if (toks[j] === 'וחצי') { m = 30; j++; }
+    else { const mm = numAt(toks, j, true); if (mm) { m = mm[0]; j += mm[1]; if (UNIT.has(toks[j])) j++; } }
+    return [[h[0], m], j - i];
+}
+
+// "t-לבחירת אלחנן הקישו 1" -> f-...לבחירת . t-אלחנן . f-...הקישו . n-1
 function voiceItem(item, phrases, folder) {
     if (!item.startsWith('t-')) return [item];
     const toks = words(item.slice(2)).split(' ').filter(Boolean);
     const out = [];
     let tts = [];
     const flush = () => { if (tts.length) out.push(`t-${tts.join(' ')}`); tts = []; };
+    const rec = key => { flush(); out.push(`f-/${folder}/${fileName(key)}`); };
+    const unit = w => { const hit = phrases.find(([p]) => p.length === 1 && p[0] === w); if (hit) rec(hit[1]); else tts.push(w); };
     for (let i = 0; i < toks.length;) {
         const hit = phrases.find(([w]) => w.length <= toks.length - i && w.every((x, j) => toks[i + j] === x));
-        if (hit) { flush(); out.push(`f-/${folder}/${fileName(hit[1])}`); i += hit[0].length; }
-        else tts.push(toks[i++]);
+        // שעה: אחרי "בשעה" / "משעה" / "עד שעה"
+        if (i > 0 && TIME_AFTER.has(toks[i - 1]) && !hit) {
+            const t = timeAt(toks, i);
+            if (t) { flush(); out.push(`n-${t[0][0]}`); if (t[0][1]) out.push(`n-${t[0][1]}`); i += t[1]; continue; }
+        }
+        if (hit) { rec(hit[1]); i += hit[0].length; continue; }
+        // ספרה / מספר מקש
+        if (/^\d+$/.test(toks[i])) { flush(); out.push(`n-${toks[i]}`); i++; continue; }
+        // "דקה אחת"
+        if (toks[i] === 'דקה' && toks[i + 1] === 'אחת') { flush(); out.push('n-1'); unit('דקה'); i += 2; continue; }
+        // משך: "חמש דקות"
+        const n = numAt(toks, i);
+        if (n && UNIT.has(toks[i + n[1]])) { flush(); out.push(`n-${n[0]}`); unit(toks[i + n[1]]); i += n[1] + 1; continue; }
+        tts.push(toks[i++]);
     }
     flush();
     return out;
 }
 
-// מקבל את התשובה של yemot.js ומחליף קטעים מוקלטים בקבצים
+// מקבל את התשובה של yemot.js: קטעים מוקלטים -> קבצים, מספרים ושעות -> השמעת מספרים של ימות
 export async function applyVoice(res, tenant) {
     if (!tenant) return res;
     const v = voiceOf(tenant);
-    if (!v.enabled || !v.folder) return res;
+    if (!v.enabled) return res;
     const body = await res.text();
     const phrases = recordedPhrases(tenant);
-    if (!phrases.length) return new Response(body, res);
     const folder = v.folder.replace(/^\/+|\/+$/g, '');
     const conv = msg => msg.split('.').flatMap(it => voiceItem(it, phrases, folder)).join('.');
     let out = body;

@@ -70,7 +70,8 @@ export const VoiceView = {
                 <div class="toolbar" style="margin-top:10px">
                     ${d.conn.connected ? '<button class="btn btn-sm btn-outline" id="vSync"><i class="fas fa-sync"></i> בדיקה מול ימות</button>' : ''}
                     <span class="text-muted">הועלו ${done} מתוך ${total} קטעים</span></div>
-                <p class="text-muted" style="margin-top:8px">הקטעים מושמעים לפי הסדר — כמו בעברית, כך שכל קטע צריך להתחבר לשם / לשעה שאחריו</p>
+                <div class="notice" style="margin-top:10px"><i class="fas fa-info-circle"></i><span><b>מספרים, שעות וספרות לא צריך להקליט</b> — ימות משמיעה אותם לבד בשפת השלוחה. ליידיש הוסיפו בהגדרות השלוחה בימות את השורה <code dir="ltr">language=de</code></span></div>
+                <p class="text-muted" style="margin-top:8px">הקטעים מושמעים לפי הסדר — כמו בעברית, כך שכל קטע צריך להתחבר לשם / למספר שאחריו</p>
             </div>
             ${d.groups.map(g => {
                 const rows = d.rows.filter(r => r.group === g);
@@ -125,7 +126,7 @@ function printList(d) {
         table{width:100%;border-collapse:collapse;font-size:13px}td,th{border:1px solid #bbb;padding:6px;vertical-align:top}th{background:#f3f4f6}
         .n{width:30px;text-align:center}.y{width:40%}.w{color:#666;font-size:11px}</style></head><body>
         <h1>כל הטקסטים של הקו הטלפוני — להקלטה</h1>
-        <p>כל שורה היא קטע אחד שמוקלט בקובץ נפרד ומועלה במסך ההקלטות. שמות הילדים, הכיתות והמלמדים והתאריך העברי מוקראים אוטומטית בין הקטעים.</p>
+        <p>כל שורה היא קטע אחד שמוקלט בקובץ נפרד ומועלה במסך ההקלטות. שמות הילדים, הכיתות והמלמדים והתאריך העברי מוקראים אוטומטית, והמספרים והשעות מושמעים ע״י ימות בשפת השלוחה.</p>
         ${d.groups.map(g => `<h2>${esc(g)}</h2><table><tr><th class="n">#</th><th>הנוסח בעברית</th><th class="y">הנוסח להקלטה</th></tr>
             ${d.rows.filter(r => r.group === g && !r.empty).map(r => `<tr><td class="n">${++n}</td><td>${esc(r.text)}<div class="w">${esc(r.where)}</div></td><td></td></tr>`).join('')}</table>`).join('')}
         <script>onload=()=>print()<\/script></body></html>`);
