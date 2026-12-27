@@ -104,7 +104,7 @@ async function loadFamily(env, c, extraId) {
     if (!c.phone && !extraId) return [];
     const t = c.t;
     const { results } = await env.DB.prepare(`SELECT s.*, cl.name class_name, cl.teacher_name, cl.sort_order,
-            mc.start_time, mc.end_time, mc.durations mc_durations,
+            mc.start_time, mc.end_time, mc.durations mc_durations, mc.overflow_end,
             b.id b_id, b.start_min b_start, b.duration b_duration, a.id a_id
         FROM ${t.students} s
         JOIN ${t.classes} cl ON cl.id = s.class_id
@@ -249,7 +249,7 @@ function parseTime(v, setup) {
     else return null;
     if (h > 23 || m > 59) return null;
     let t = h * 60 + m;
-    if (t < setup.start && t + 720 <= setup.end) t += 720;
+    if (t < setup.start && t + 720 <= Math.max(setup.end, setup.overflow || 0)) t += 720;
     return t;
 }
 

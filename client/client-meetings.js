@@ -74,6 +74,7 @@ async function renderDetail(el, id) {
             <input class="input ltr-input cr-start" type="time" step="300" value="${esc(c.start_time || '19:00')}">
             <input class="input ltr-input cr-end" type="time" step="300" value="${esc(c.end_time || '21:00')}">
             <div class="cr-durs">${chips('cd', m.durations, durs)}</div>
+            <input class="input ltr-input cr-over" type="time" step="300" value="${esc(c.overflow_end || '')}" title="הרחבה כשאין ברירה: אחרי שעת הסיום, רק כשהכול מלא. ריק = בלי">
             <input class="input ltr-input cr-res" type="number" min="0" max="120" step="5" value="${c.reserve_minutes ?? ''}" placeholder="${esc(m.reserve_minutes ?? 15)}" title="מרווח ביטחון בסוף (דקות). ריק = כמו באסיפה">
             <div class="capacity"></div>
         </div>`;
@@ -122,7 +123,8 @@ async function renderDetail(el, id) {
                     <small>לפי הביקוש: פתוח רק הזמן שנדרש לתלמידים שעוד לא הודיעו שלא יגיעו, ועוד <input type="number" min="0" max="20" id="mMargin" value="${esc(m.capacity_margin ?? 1)}" style="width:50px"> פגישות רזרבה. כל "לא נוכל להגיע" מקצר מהסוף, והסוף נפתח כשמתמלא. פגישה שנקבעה לא נחתכת לעולם.</small></div>
                 <div class="field full"><span>מרווח ביטחון בסוף כל כיתה</span>
                     <div class="toolbar"><input class="input" type="number" min="0" max="120" step="5" id="mReserve" value="${esc(m.reserve_minutes ?? 15)}" style="width:80px"><span class="text-muted">דקות אחרונות סגורות להורים</span></div>
-                    <small>נפתחות רק כשכל השעות שלפניהן כבר תפוסות. 0 = בלי מרווח. בכל כיתה אפשר לקבוע אחרת בעמודה "מרווח בסוף" (ריק = כמו כאן). המנהל באתר יכול לקבוע גם בזמן הזה</small></div>
+                    <small>נפתחות רק כשכל השעות שלפניהן כבר תפוסות. 0 = בלי מרווח. בכל כיתה אפשר לקבוע אחרת בעמודה "מרווח בסוף" (ריק = כמו כאן). המנהל באתר יכול לקבוע גם בזמן הזה.<br>
+                    <b>הרחבה עד</b> (בטבלת הכיתות): אם כל שעות הכיתה מלאות, אפשר לקבוע גם אחרי שעת הסיום עד השעה הזו — רק כשאין ברירה</small></div>
             </div>
         </div>
 
@@ -132,7 +134,7 @@ async function renderDetail(el, id) {
                     <input class="input ltr-input" type="time" step="300" id="allStart" value="19:00" style="width:115px"><span class="text-muted">עד</span>
                     <input class="input ltr-input" type="time" step="300" id="allEnd" value="21:00" style="width:115px">
                     <button class="btn btn-sm btn-secondary" id="applyAll">החלה</button></div></div>
-            ${m.classes.length ? `<div class="class-row head"><span></span><span>כיתה</span><span>משעה</span><span>עד שעה</span><span>אורכי פגישה בכיתה</span><span title="ריק = כמו באסיפה">מרווח בסוף</span><span>מקום</span></div>
+            ${m.classes.length ? `<div class="class-row head"><span></span><span>כיתה</span><span>משעה</span><span>עד שעה</span><span>אורכי פגישה בכיתה</span><span title="נפתח אחרי שעת הסיום רק כשהכול מלא">הרחבה עד</span><span title="ריק = כמו באסיפה">מרווח בסוף</span><span>מקום</span></div>
                 <div id="classRows">${m.classes.map(classRow).join('')}</div>`
                 : emptyState('fa-chalkboard', 'אין כיתות במוסד', 'קודם מכניסים תלמידים — הכיתות נוצרות אוטומטית.', '<a class="btn btn-secondary" href="#students?import=1"><i class="fas fa-file-excel"></i> ייבוא תלמידים</a>')}
         </div>
@@ -220,7 +222,8 @@ async function renderDetail(el, id) {
             start_time: r.querySelector('.cr-start').value,
             end_time: r.querySelector('.cr-end').value,
             durations: defaultFirst($$('.cr-durs input:checked', r).map(i => +i.value), durations[0]),
-            reserve_minutes: r.querySelector('.cr-res').value
+            reserve_minutes: r.querySelector('.cr-res').value,
+            overflow_end: r.querySelector('.cr-over').value
         }));
         try {
             const phoneStatus = ($('input[name=mPhone]:checked', el) || {}).value;

@@ -24,9 +24,13 @@ const parse = s => { try { const v = JSON.parse(s); return Array.isArray(v) ? v 
 // הגדרת כיתה מתוך שורה שכבר נשלפה (start_time, end_time, durations / mc_durations)
 export function setupFromRow(r) {
     const durations = parse(r.mc_durations ?? r.durations).filter(d => d > 0).sort((a, b) => a - b);
-    return { class_id: r.class_id, class_name: r.class_name, teacher_name: r.teacher_name, start: toMinutes(r.start_time), end: toMinutes(r.end_time),
-        durations, step: durations.reduce(gcd, durations[0] || 5) };
+    const end = toMinutes(r.end_time), over = r.overflow_end ? toMinutes(r.overflow_end) : null;
+    return { class_id: r.class_id, class_name: r.class_name, teacher_name: r.teacher_name, start: toMinutes(r.start_time), end,
+        overflow: over && over > end ? over : null, durations, step: durations.reduce(gcd, durations[0] || 5) };
 }
+
+// הסוף המוחלט של הכיתה: ההרחבה אם הוגדרה, אחרת סוף השעות (למנהל באתר)
+export const hardEnd = setup => Math.max(setup.end, setup.overflow || 0);
 
 // הגדרת כיתה באסיפה: { class_id, start, end, durations, step, class_name, teacher_name }
 export async function classSetup(env, tenantId, meetingId, classId) {
@@ -55,22 +59,27 @@ export async function familyBusy(env, tenantId, meetingId, familyIds, exceptStud
 export async function windowEnd(env, tenantId, meeting, setup) {
     const t = tables(tenantId);
     const min0 = setup.durations[0] || 5;
-    const mc = await env.DB.prepare(`SELECT reserve_minutes FROM ${t.meetingClasses} WHERE meeting_id = ? AND class_id = ?`).bind(meeting.id, setup.class_id).first();
+    const mc = await env.DB.prepare(`SELECT reserve_minutes, overflow_end FROM ${t.meetingClasses} WHERE meeting_id = ? AND class_id = ?`).bind(meeting.id, setup.class_id).first();
     const reserve = Math.max(0, mc && mc.reserve_minutes !== null && mc.reserve_minutes !== undefined ? mc.reserve_minutes : (meeting.reserve_minutes ?? 15));
     const cap = Math.max(setup.start, setup.end - reserve);
-    let reserveOpen = reserve === 0 || cap <= setup.start;
-    if (!reserveOpen) {
-        // יש עוד מקום לפגישה הקצרה לפני המרווח? אם לא — המרווח נפתח
-        const { results } = await env.DB.prepare(`SELECT slot_min FROM ${t.slots} WHERE meeting_id = ? AND class_id = ?`).bind(meeting.id, setup.class_id).all();
-        const taken = new Set(results.map(r => r.slot_min));
-        reserveOpen = true;
-        for (let s = setup.start; s + min0 <= cap && reserveOpen; s += setup.step) {
+    const over = mc && mc.overflow_end ? toMinutes(mc.overflow_end) : 0;
+    // יש עוד מקום לפגישה הקצרה לפני "until"?
+    let taken = null;
+    const hasFree = async until => {
+        if (!taken) {
+            const { results } = await env.DB.prepare(`SELECT slot_min FROM ${t.slots} WHERE meeting_id = ? AND class_id = ?`).bind(meeting.id, setup.class_id).all();
+            taken = new Set(results.map(r => r.slot_min));
+        }
+        for (let s = setup.start; s + min0 <= until; s += setup.step) {
             let free = true;
             for (let x = s; x < s + min0; x += setup.step) if (taken.has(x)) { free = false; break; }
-            if (free) reserveOpen = false;
+            if (free) return true;
         }
-    }
-    const limitEnd = reserveOpen ? setup.end : cap;
+        return false;
+    };
+    // 1. עד המרווח · 2. כשמלא — עד סוף השעות · 3. כשגם זה מלא — ההרחבה (אם הוגדרה)
+    let limitEnd = reserve === 0 || cap <= setup.start || !(await hasFree(cap)) ? setup.end : cap;
+    if (limitEnd === setup.end && over > setup.end && !(await hasFree(setup.end))) limitEnd = over;
     if (meeting.capacity_mode === 'all') return limitEnd;
     const r = await env.DB.prepare(`SELECT
             (SELECT COUNT(*) FROM ${t.students} WHERE class_id = ?2) students,
@@ -95,7 +104,7 @@ export async function availableStarts(env, tenantId, meetingId, setup, duration,
     const { results } = await env.DB.prepare(`SELECT slot_min, booking_id FROM ${t.slots} WHERE meeting_id = ? AND class_id = ?`).bind(meetingId, setup.class_id).all();
     const taken = new Set(results.filter(r => !own || r.booking_id !== own.id).map(r => r.slot_min));
     // (מי שכבר קבע ומשנה — הפגישה שלו כבר נספרת בחלון)
-    const end = Math.min(setup.end, limit ?? setup.end);
+    const end = limit ?? setup.end;   // limit יכול לעבור את סוף השעות רק בהרחבה (windowEnd / hardEnd)
     const out = [];
     for (let s = setup.start; s + duration <= end; s += setup.step) {
         let ok = true;
@@ -170,7 +179,7 @@ export async function familyOf(env, tenantId, studentId) {
 
 // ---------- חסימת שעה ע"י מנהל ----------
 export async function blockSlot(env, tenantId, meetingId, setup, slotMin) {
-    if (slotMin < setup.start || slotMin >= setup.end || (slotMin - setup.start) % setup.step) throw new ApiError(400, 'bad_slot', 'שעה לא תקינה לכיתה זו');
+    if (slotMin < setup.start || slotMin >= hardEnd(setup) || (slotMin - setup.start) % setup.step) throw new ApiError(400, 'bad_slot', 'שעה לא תקינה לכיתה זו');
     try {
         await env.DB.prepare(`INSERT INTO ${tables(tenantId).slots} (meeting_id, class_id, slot_min, booking_id) VALUES (?, ?, ?, 0)`).bind(meetingId, setup.class_id, slotMin).run();
     } catch (e) {

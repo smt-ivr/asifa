@@ -56,7 +56,7 @@ export async function meetingDetails(env, ctx, id) {
     const m = shape(await getMeeting(env, t, id));
     const { results } = await env.DB.prepare(`SELECT c.id class_id, c.name class_name, c.teacher_name,
             (SELECT COUNT(*) FROM ${t.students} s WHERE s.class_id = c.id) students,
-            mc.start_time, mc.end_time, mc.durations, mc.reserve_minutes
+            mc.start_time, mc.end_time, mc.durations, mc.reserve_minutes, mc.overflow_end
         FROM ${t.classes} c LEFT JOIN ${t.meetingClasses} mc ON mc.class_id = c.id AND mc.meeting_id = ?
         ORDER BY c.sort_order, c.name`).bind(id).all();
     m.classes = results.map(r => ({ ...r, included: !!r.start_time, durations: r.durations ? parse(r.durations) : [] }));
@@ -113,12 +113,15 @@ export async function updateMeeting(request, env, ctx, id) {
             if (!validTime(c.start_time) || !validTime(c.end_time)) throw badRequest(`יש להזין שעת התחלה וסיום ל${label}`);
             if (toMinutes(c.end_time) <= toMinutes(c.start_time)) throw badRequest(`בכיתה ${label} שעת הסיום חייבת להיות אחרי שעת ההתחלה`);
             const d = cleanDurations(c.durations, label);
+            // הרחבה כשאין ברירה: שעה אחרי שעת הסיום, או ריק
+            const over = validTime(c.overflow_end) && toMinutes(c.overflow_end) > toMinutes(c.end_time) ? c.overflow_end : null;
+            if (c.overflow_end && !over) throw badRequest(`בכיתה ${label} שעת ההרחבה חייבת להיות אחרי שעת הסיום`);
             const booked = await env.DB.prepare(`SELECT COUNT(*) n FROM ${t.bookings} WHERE meeting_id = ? AND class_id = ? AND (start_min < ? OR start_min + duration > ?)`)
-                .bind(id, classId, toMinutes(c.start_time), toMinutes(c.end_time)).first();
+                .bind(id, classId, toMinutes(c.start_time), Math.max(toMinutes(c.end_time), over ? toMinutes(over) : 0)).first();
             if (booked.n) throw conflict(`בכיתה ${label} יש ${booked.n} תורים מחוץ לשעות החדשות. בטלו אותם קודם`);
             const cr = c.reserve_minutes === '' || c.reserve_minutes === null || c.reserve_minutes === undefined ? null : Math.min(120, Math.max(0, int(c.reserve_minutes) || 0));
-            stmts.push(env.DB.prepare(`INSERT INTO ${t.meetingClasses} (meeting_id, class_id, start_time, end_time, durations, reserve_minutes) VALUES (?, ?, ?, ?, ?, ?)`)
-                .bind(id, classId, c.start_time, c.end_time, JSON.stringify(d), cr));
+            stmts.push(env.DB.prepare(`INSERT INTO ${t.meetingClasses} (meeting_id, class_id, start_time, end_time, durations, reserve_minutes, overflow_end) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+                .bind(id, classId, c.start_time, c.end_time, JSON.stringify(d), cr, over));
         }
         const { results: withBookings } = await env.DB.prepare(`SELECT DISTINCT class_id FROM ${t.bookings} WHERE meeting_id = ?`).bind(id).all();
         const dropped = withBookings.find(x => !seen.has(x.class_id));

@@ -89,7 +89,7 @@ export const BookingsView = {
                     <div class="card-head" style="padding-bottom:10px">
                         <h3><i class="fas fa-chalkboard-teacher"></i> ${esc(c.name)}${c.teacher ? ` <span class="text-muted" style="font-weight:400">· ${esc(c.teacher)}</span>` : ''}</h3>
                         <div class="toolbar">
-                            <span class="badge" title="שעות הכיתה">${info.start || ''}–${info.end || ''}</span>
+                            <span class="badge" title="שעות הכיתה">${info.start || ''}–${info.end || ''}</span>${info.overflow ? `<span class="badge" title="נפתח רק כשהכול מלא">הרחבה עד ${info.overflow}</span>` : ''}
                             <span class="badge badge-primary" title="עד מתי אפשר לקבוע כרגע בטלפון">פתוח בטלפון עד ${info.open_until || ''}</span>
                             <span class="text-muted">${booked.length} קבעו · ${missing.length} לא קבעו</span>
                             <button class="btn btn-sm btn-secondary" data-book-class="${id}"><i class="fas fa-plus"></i> קביעה</button>
@@ -128,7 +128,7 @@ export const BookingsView = {
             const info = data.classes[b.dataset.blockClass] || {};
             modal({
                 title: 'חסימת שעה', icon: 'fa-ban',
-                body: `<form><label class="field"><span>שעה לחסימה (למשל הפסקה)</span><input class="input ltr-input" type="time" step="${(info.step || 5) * 60}" id="blTime" min="${info.start}" max="${info.end}"></label>
+                body: `<form><label class="field"><span>שעה לחסימה (למשל הפסקה)</span><input class="input ltr-input" type="time" step="${(info.step || 5) * 60}" id="blTime" min="${info.start}" max="${info.overflow || info.end}"></label>
                     <small class="text-muted">פרק אחד של ${info.step || 5} דקות. אפשר לחסום כמה פעמים לחסימת זמן ארוך יותר.</small></form>`,
                 buttons: [{ label: 'חסימה', cls: 'btn-primary', icon: 'fa-ban', action: async mm => {
                     await post(`/meetings/${m.id}/blocks`, { class_id: +b.dataset.blockClass, time: $('#blTime', mm).value }); ok('השעה נחסמה'); reload();

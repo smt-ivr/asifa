@@ -12,7 +12,7 @@ import { readJson, str, int, badRequest, notFound, forbidden, conflict } from '.
 import { requireTenant } from './auth.js';
 import { getLocalTime } from './time.js';
 import { tables } from './tenant_schema.js';
-import { cancelBooking, classSetup, windowEnd, availableStarts, book, blockSlot, unblockSlot, familyOf, familyBusy } from './bookings.js';
+import { cancelBooking, classSetup, windowEnd, availableStarts, book, blockSlot, unblockSlot, familyOf, familyBusy, hardEnd } from './bookings.js';
 import { getConfig } from './settings.js';
 
 export const PHONE_DEFAULTS = {
@@ -115,7 +115,7 @@ export async function meetingBookings(env, ctx, meetingId) {
     for (const { class_id } of mcs) {
         const setup = await classSetup(env, ctx.tenant.id, meetingId, class_id);
         const open = await windowEnd(env, ctx.tenant.id, meeting, setup);
-        classes[class_id] = { start: hhmm(setup.start), end: hhmm(setup.end), open_until: hhmm(open), step: setup.step, durations: setup.durations,
+        classes[class_id] = { start: hhmm(setup.start), end: hhmm(setup.end), overflow: setup.overflow ? hhmm(setup.overflow) : null, open_until: hhmm(open), step: setup.step, durations: setup.durations,
             blocked: blocked.filter(b => b.class_id === class_id).map(b => hhmm(b.slot_min)) };
     }
     return { rows, totals, classes, capacity_mode: meeting.capacity_mode, phone_status: meeting.phone_status };
@@ -184,7 +184,7 @@ export async function freeTimes(env, ctx, meetingId, url) {
     const setup = await setupFor(env, ctx, meetingId, st.class_id);
     const duration = int(url.searchParams.get('duration')) || setup.durations[0];
     const busy = await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, st.id), st.id);
-    const starts = await availableStarts(env, ctx.tenant.id, meetingId, setup, duration, st.id, busy);
+    const starts = await availableStarts(env, ctx.tenant.id, meetingId, setup, duration, st.id, busy, undefined, hardEnd(setup));
     const meeting = await env.DB.prepare(`SELECT * FROM ${t.meetings} WHERE id = ?`).bind(meetingId).first();
     return { durations: setup.durations, duration, starts: starts.map(hhmm), open_until: hhmm(await windowEnd(env, ctx.tenant.id, meeting, setup)) };
 }
@@ -200,6 +200,6 @@ export async function adminBook(request, env, ctx, meetingId) {
     const start = toMin(b.time);
     if (start === null) throw badRequest('שעה לא תקינה');
     const busy = await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, st.id), st.id);
-    await book(env, ctx.tenant.id, { meetingId, setup, studentId: st.id, start, duration: int(b.duration) || setup.durations[0], source: 'web', busy });
+    await book(env, ctx.tenant.id, { meetingId, setup, studentId: st.id, start, duration: int(b.duration) || setup.durations[0], source: 'web', busy, limit: hardEnd(setup) });
     return { booked: true };
 }

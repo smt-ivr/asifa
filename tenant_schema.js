@@ -187,6 +187,10 @@ const VERSIONS = [
     t => [
         `ALTER TABLE ${t.meetings} ADD COLUMN reserve_minutes INTEGER NOT NULL DEFAULT 15`,
         `ALTER TABLE ${t.meetingClasses} ADD COLUMN reserve_minutes INTEGER`
+    ],
+    // גרסה 7 — הרחבה כשאין ברירה: אחרי סוף שעות הכיתה, עד overflow_end (HH:MM), רק כשכל השעות הרגילות מלאות
+    t => [
+        `ALTER TABLE ${t.meetingClasses} ADD COLUMN overflow_end TEXT`
     ]
 ];
 
