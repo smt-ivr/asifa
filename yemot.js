@@ -163,7 +163,7 @@ function greeting(kids) {
 }
 
 function kidStatus(c, k) {
-    if (k.booking) return [`ל${kidLabel(k)} נקבעה פגישה ${teacherOf(k)}`, ...dateParts(c.meeting.meeting_date), `בשעה ${speakTime(k.booking.start_min)}`, `למשך ${speakMinutes(k.booking.duration)}`];
+    if (k.booking) return [`ל${kidLabel(k)} נקבעה פגישה ${teacherOf(k)}`, `בשעה ${speakTime(k.booking.start_min)}`, `למשך ${speakMinutes(k.booking.duration)}`];
     if (k.absent) return [`לגבי ${kidLabel(k)} עדכנתם שלא תוכלו להשתתף באסיפה, ותיצרו קשר עם המלמד אחרי האסיפה`];
     return [`ל${kidLabel(k)} עדיין לא נקבעה פגישה ${teacherOf(k)}`];
 }
@@ -488,5 +488,5 @@ async function confirmBooking(env, n, c, kids, kid, duration, start) {
         return offer(n, c, kid, duration, starts.find(s => s >= start) ?? starts[0], ['השעה נתפסה הרגע, השעה הפנויה הקרובה היא']);
     }
     await log(env, c, 'book', kid.id, `${Math.floor(start / 60)}:${String(start % 60).padStart(2, '0')} · ${duration} דק׳`);
-    return backToKids(env, n, c, ['הפגישה נקבעה בהצלחה', `ל${kid.first_name} ${teacherOf(kid)}`, ...dateParts(c.meeting.meeting_date), `בשעה ${speakTime(start)}`]);
+    return backToKids(env, n, c, ['הפגישה נקבעה בהצלחה', `ל${kid.first_name} ${teacherOf(kid)}`, `בשעה ${speakTime(start)}`]);
 }
