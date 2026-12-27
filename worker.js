@@ -42,6 +42,7 @@ import { getSettings, updateSettings } from './settings.js';
 import { listClasses, createClass, updateClass, deleteClass } from './classes.js';
 import { listStudents, createStudent, updateStudent, deleteStudent, deleteStudents, importStudents } from './students.js';
 import { listMeetings, createMeeting, meetingDetails, updateMeeting, deleteMeeting } from './meetings.js';
+import { listRules, addRule, deleteRule } from './rules.js';
 import { dashboard } from './dashboard.js';
 import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, updateAbsence, callLog, addBlock, removeBlock, freeTimes, adminBook } from './phone.js';
 import { handleYemot, findTenant } from './yemot.js';
@@ -135,6 +136,9 @@ const ROUTES = [
     ['GET', /^\/meetings\/(\d+)$/, (r, e, c, p) => meetingDetails(e, c, +p[1])],
     ['PUT', /^\/meetings\/(\d+)$/, (r, e, c, p) => updateMeeting(r, e, c, +p[1])],
     ['DELETE', /^\/meetings\/(\d+)$/, (r, e, c, p) => deleteMeeting(e, c, +p[1])],
+    ['GET', /^\/meetings\/(\d+)\/rules$/, (r, e, c, p) => listRules(e, c, +p[1])],
+    ['POST', /^\/meetings\/(\d+)\/rules$/, (r, e, c, p) => addRule(r, e, c, +p[1])],
+    ['DELETE', /^\/meetings\/(\d+)\/rules\/(\d+)$/, (r, e, c, p) => deleteRule(e, c, +p[1], +p[2])],
     ['GET', /^\/meetings\/(\d+)\/bookings$/, (r, e, c, p) => meetingBookings(e, c, +p[1])],
     ['DELETE', /^\/meetings\/(\d+)\/bookings\/(\d+)$/, (r, e, c, p) => deleteBooking(e, c, +p[1], +p[2])],
     ['POST', /^\/meetings\/(\d+)\/bookings$/, (r, e, c, p) => adminBook(r, e, c, +p[1])],

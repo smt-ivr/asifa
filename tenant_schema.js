@@ -28,7 +28,8 @@ export const tables = tenantId => {
         calls: `${p}call_log`,
         registrations: `${p}registrations`,
         regParents: `${p}reg_parents`,
-        regFamilies: `${p}reg_families`
+        regFamilies: `${p}reg_families`,
+        rules: `${p}student_rules`
     };
 };
 
@@ -191,6 +192,19 @@ const VERSIONS = [
     // גרסה 7 — הרחבה כשאין ברירה: אחרי סוף שעות הכיתה, עד overflow_end (HH:MM), רק כשכל השעות הרגילות מלאות
     t => [
         `ALTER TABLE ${t.meetingClasses} ADD COLUMN overflow_end TEXT`
+    ],
+    // גרסה 8 — תלמידים מוחרגים: שעות שבהן אסור להורים לקבוע לתלמיד (לכל אסיפה)
+    t => [
+        `CREATE TABLE IF NOT EXISTS ${t.rules} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            meeting_id INTEGER NOT NULL,
+            student_id INTEGER NOT NULL,
+            block_from TEXT NOT NULL,
+            block_to TEXT NOT NULL,
+            note TEXT,
+            created_at TEXT NOT NULL
+        )`,
+        `CREATE INDEX IF NOT EXISTS ${t.rules}_ms ON ${t.rules}(meeting_id, student_id)`
     ]
 ];
 

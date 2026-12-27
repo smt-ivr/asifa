@@ -138,7 +138,10 @@ async function renderDetail(el, id) {
                 <div id="classRows">${m.classes.map(classRow).join('')}</div>`
                 : emptyState('fa-chalkboard', 'אין כיתות במוסד', 'קודם מכניסים תלמידים — הכיתות נוצרות אוטומטית.', '<a class="btn btn-secondary" href="#students?import=1"><i class="fas fa-file-excel"></i> ייבוא תלמידים</a>')}
         </div>
-        <div class="actions" style="justify-content:flex-end"><button class="btn btn-primary" id="btnSave"><i class="fas fa-save"></i> שמירת האסיפה</button></div></div>`;
+        <div class="actions" style="justify-content:flex-end"><button class="btn btn-primary" id="btnSave"><i class="fas fa-save"></i> שמירת האסיפה</button></div>
+        <div class="card flush" id="rulesCard"></div></div>`;
+
+    renderRules($('#rulesCard', el), id);
 
     // המאזינים על עוטף חדש בכל ציור — לא מצטברים
     const root = $('#mRoot', el);
@@ -251,6 +254,49 @@ async function renderDetail(el, id) {
     };
     window.onbeforeunload = leave;
     capacity();
+}
+
+// ---------- תלמידים מוחרגים: שעות שאסור להורים לקבוע (בקשת המלמד) ----------
+async function renderRules(box, meetingId) {
+    let rules = [];
+    try { rules = await get(`/meetings/${meetingId}/rules`); } catch (e) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-user-lock"></i> תלמידים מוחרגים — שעות שאסור לקבוע להם</h3>
+            <button class="btn btn-sm btn-primary" id="ruleAdd"><i class="fas fa-plus"></i> הוספה</button></div>
+        <p class="text-muted" style="padding:0 16px">לפי בקשת המלמד: בשעות האלה ההורים לא יוכלו לקבוע לתלמיד בטלפון. המנהל באתר יכול לקבוע בכל זאת</p>
+        ${rules.length ? `<div class="table-container"><table class="modern-table"><thead><tr><th>תלמיד</th><th>כיתה</th><th>אסור לקבוע</th><th>הערה</th><th></th></tr></thead>
+        <tbody>${rules.map(r => `<tr><td>${esc(`${r.first_name} ${r.last_name}`)} <span class="text-muted ltr">${esc(r.id_number || '')}</span></td><td>${esc(r.class_name || '')}${r.teacher_name ? ` <span class="text-muted">· ${esc(r.teacher_name)}</span>` : ''}</td>
+            <td class="num">${esc(r.block_from)}–${esc(r.block_to)}</td><td class="text-muted">${esc(r.note || '')}</td>
+            <td><button class="btn btn-sm btn-outline" data-rdel="${r.id}" title="מחיקה"><i class="fas fa-trash"></i></button></td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="text-muted" style="padding:0 16px 16px">אין תלמידים מוחרגים</p>'}`;
+    box.querySelectorAll('[data-rdel]').forEach(b => {
+        b.onclick = async () => {
+            if (!await confirmDialog('מחיקת החרגה', 'ההורים יוכלו לקבוע לתלמיד בכל השעות. להמשיך?', { okLabel: 'מחיקה', danger: true })) return;
+            try { await del(`/meetings/${meetingId}/rules/${b.dataset.rdel}`); renderRules(box, meetingId); } catch (e) { fail(e); }
+        };
+    });
+    $('#ruleAdd', box).onclick = async () => {
+        let students = [];
+        try { students = await get('/students'); } catch (e) { return fail(e); }
+        const label = s => `${s.first_name} ${s.last_name}${s.class_name ? ` · ${s.class_name}` : ''}${s.id_number ? ` · ${s.id_number}` : ''}`;
+        modal({
+            title: 'הוספת תלמיד מוחרג', icon: 'fa-user-lock',
+            body: `<form class="form-grid">
+                <label class="field full"><span>תלמיד (שם או תעודת זהות)</span><input class="input" id="rStu" list="rStuList" autocomplete="off" placeholder="התחילו להקליד...">
+                    <datalist id="rStuList">${students.map(s => `<option value="${esc(label(s))}"></option>`).join('')}</datalist></label>
+                <label class="field"><span>אסור לקבוע משעה</span><input class="input ltr-input" type="time" step="300" id="rFrom"></label>
+                <label class="field"><span>עד שעה</span><input class="input ltr-input" type="time" step="300" id="rTo"></label>
+                <label class="field full"><span>הערה</span><input class="input" id="rNote" placeholder="למשל: בקשת המלמד"></label></form>`,
+            buttons: [{ label: 'ביטול' }, { label: 'הוספה', cls: 'btn-primary', icon: 'fa-check', action: async back => {
+                const v = $('#rStu', back).value.trim();
+                const digits = v.replace(/\D/g, '');
+                const st = students.find(s => label(s) === v) || (digits.length >= 5 ? students.find(s => String(s.id_number || '').replace(/^0+/, '') === digits.replace(/^0+/, '')) : null);
+                if (!st) throw new Error('בחרו תלמיד מהרשימה');
+                await post(`/meetings/${meetingId}/rules`, { student_id: st.id, block_from: $('#rFrom', back).value, block_to: $('#rTo', back).value, note: $('#rNote', back).value });
+                ok('נוסף');
+                renderRules(box, meetingId);
+            } }]
+        });
+    };
 }
 
 export const MeetingsView = {

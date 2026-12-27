@@ -105,6 +105,7 @@ async function loadFamily(env, c, extraId) {
     const t = c.t;
     const { results } = await env.DB.prepare(`SELECT s.*, cl.name class_name, cl.teacher_name, cl.sort_order,
             mc.start_time, mc.end_time, mc.durations mc_durations, mc.overflow_end,
+            (SELECT group_concat(r.block_from || '-' || r.block_to) FROM ${t.rules} r WHERE r.meeting_id = ?1 AND r.student_id = s.id) rule_blocks,
             b.id b_id, b.start_min b_start, b.duration b_duration, a.id a_id
         FROM ${t.students} s
         JOIN ${t.classes} cl ON cl.id = s.class_id
@@ -114,12 +115,15 @@ async function loadFamily(env, c, extraId) {
         WHERE s.id IN (SELECT student_id FROM ${t.phones} WHERE phone = ?2) OR s.id = ?3
            OR s.id IN (SELECT student_id FROM ${t.phones} WHERE phone IN (SELECT phone FROM ${t.phones} WHERE student_id = ?3))
         ORDER BY cl.sort_order, cl.name, s.first_name`).bind(c.meeting.id, c.phone || '-', extraId || 0).all();
-    const kids = results.map(r => ({ ...r, setup: setupFromRow(r), booking: r.b_id ? { id: r.b_id, start_min: r.b_start, duration: r.b_duration } : null, absent: !!r.a_id }));
+    const toMin = x => +x.slice(0, 2) * 60 + +x.slice(3, 5);
+    const kids = results.map(r => ({ ...r, setup: setupFromRow(r), blocks: r.rule_blocks ? r.rule_blocks.split(',').map(x => x.split('-').map(toMin)) : [], booking: r.b_id ? { id: r.b_id, start_min: r.b_start, duration: r.b_duration } : null, absent: !!r.a_id }));
     c.fam = { key: extraId || 0, kids };
     return kids;
 }
 
-const siblingsBusy = (kids, kidId) => kids.filter(k => k.id !== kidId && k.booking).map(k => [k.booking.start_min, k.booking.start_min + k.booking.duration]);
+// זמנים תפוסים לילד: פגישות האחים + שעות שהמלמד חסם לו (rules.js)
+const siblingsBusy = (kids, kidId) => [...kids.filter(k => k.id !== kidId && k.booking).map(k => [k.booking.start_min, k.booking.start_min + k.booking.duration]),
+    ...((kids.find(k => k.id === kidId) || {}).blocks || [])];
 
 // מצב ההרשמה עבור המשפחה: open / notyet (opens) / locked / closed
 function regState(meeting, kidsCount) {
