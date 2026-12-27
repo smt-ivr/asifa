@@ -152,7 +152,7 @@ function greeting(kids) {
 
 function kidStatus(c, k) {
     if (k.booking) return [`ל${kidLabel(k)} נקבעה פגישה ${teacherOf(k)}`, ...dateParts(c.meeting.meeting_date), `בשעה ${speakTime(k.booking.start_min)}`, `למשך ${speakMinutes(k.booking.duration)}`];
-    if (k.absent) return [`לגבי ${kidLabel(k)} עדכנתם שלא תוכלו להגיע, המלמד ייצור עמכם קשר`];
+    if (k.absent) return [`לגבי ${kidLabel(k)} עדכנתם שלא תוכלו להשתתף באסיפה, ותיצרו קשר עם המלמד אחרי האסיפה`];
     return [`ל${kidLabel(k)} עדיין לא נקבעה פגישה ${teacherOf(k)}`];
 }
 
@@ -166,7 +166,7 @@ function kidsMenu(n, c, kids, prefix = []) {
     if (kids.length === 1) return kidScreen(n, c, kids, kids[0], prefix);
     const all = canAbsentAll(c, kids);
     return ask(n, 'ks', { u: c.u }, [...prefix, ...kids.map((k, i) => `לבחירת ${kidLabel(k)} הקישו ${i + 1}`),
-        all ? 'אם לא תוכלו להגיע לאסיפה עם אף אחד מהילדים הקישו 0' : '', 'לשמיעת כל הפגישות ולסיום השיחה הקישו 9'],
+        all ? 'אם לא תוכלו להשתתף באסיפה עם אף אחד מהילדים הקישו 0' : '', 'לשמיעת כל הפגישות ולסיום השיחה הקישו 9'],
         { allowed: kids.map((_, i) => i + 1).join('') + (all ? '0' : '') + '9' });
 }
 
@@ -176,7 +176,7 @@ function kidActions(c, k) {
     if (open && !k.booking) acts.push(['book', k.absent ? 'לקביעת פגישה בכל זאת הקישו' : 'לקביעת פגישה הקישו']);
     if (open && k.booking) acts.push(['book', 'לשינוי שעת הפגישה הקישו']);
     if (open && k.booking && s.allow_cancel) acts.push(['cancel', 'לביטול הפגישה הקישו']);
-    if (!k.absent && s.allow_absence) acts.push(['absent', 'אם לא תוכלו להגיע לאסיפה והמלמד ייצור עמכם קשר הקישו']);
+    if (!k.absent && s.allow_absence) acts.push(['absent', 'אם לא תוכלו להשתתף באסיפה ותיצרו קשר עם המלמד אחרי האסיפה הקישו']);
     return acts.map(([act, label], i) => ({ key: String(i + 1), act, label: `${label} ${i + 1}` }));
 }
 
@@ -357,7 +357,7 @@ export async function handleYemot(url, env, pathId) {
             if (v === '9') return finish(c, kids);
             if (v === '0' && canAbsentAll(c, kids)) {
                 return ask(n, 'aa', { u: c.u }, [kids.some(k => k.booking) ? 'שימו לב, כל הפגישות שנקבעו יבוטלו' : '',
-                    'לאישור שלא תוכלו להגיע לאסיפה עם אף אחד מהילדים, והמלמדים ייצרו עמכם קשר, הקישו 1', 'לחזרה הקישו כוכבית'], { allowed: '1*' });
+                    'לאישור שלא תוכלו להשתתף באסיפה עם אף אחד מהילדים, ותיצרו קשר עם המלמדים אחרי האסיפה, הקישו 1', 'לחזרה הקישו כוכבית'], { allowed: '1*' });
             }
             const k = kids[(parseInt(v, 10) || 0) - 1];
             if (!k) { await warn(env, c, 'בחירה לא תקינה בבחירת ילד', `הוקש: ${v}`); return kidsMenu(n, c, kids, ['בחירה לא תקינה']); }
@@ -373,7 +373,7 @@ export async function handleYemot(url, env, pathId) {
             if (act.act === 'book') return startBooking(env, n, c, kids, kid);
             if (act.act === 'cancel') return ask(n, 'cx', { u: c.u, s: kid.id }, [`לאישור ביטול הפגישה של ${kid.first_name} בשעה ${speakTime(kid.booking.start_min)} הקישו 1`, 'לחזרה הקישו כוכבית'], { allowed: '1*' });
             return ask(n, 'ab', { u: c.u, s: kid.id }, [kid.booking ? `שימו לב, הפגישה של ${kid.first_name} תבוטל` : '',
-                `לאישור שלא תוכלו להגיע לגבי ${kid.first_name}, והמלמד ייצור עמכם קשר, הקישו 1`, 'לחזרה הקישו כוכבית'], { allowed: '1*' });
+                `לאישור שלא תוכלו להשתתף באסיפה לגבי ${kid.first_name}, ותיצרו קשר עם המלמד אחרי האסיפה, הקישו 1`, 'לחזרה הקישו כוכבית'], { allowed: '1*' });
         }
 
         case 'du': {
@@ -434,15 +434,14 @@ export async function handleYemot(url, env, pathId) {
             if (v !== '1' || !canAbsentAll(c, kids)) return kidsMenu(n, c, kids);
             for (const k of kids) if (!k.absent) await markAbsent(env, tenant.id, c.meeting.id, k.id, { phone: c.phone || null, source: 'phone', note: 'כל המשפחה' });
             await log(env, c, 'absent_all', null, kids.map(k => k.first_name).join(', '));
-            return bye('העדכון נקלט, לא תגיעו לאסיפה עם אף אחד מהילדים, המלמדים ייצרו עמכם קשר',
-                c.phone ? '' : 'שימו לב, המספר שלכם חסוי ולכן נא לפנות גם למזכירות', 'תודה ולהתראות');
+            return bye('העדכון נקלט, נא ליצור קשר עם המלמדים אחרי האסיפה', 'תודה ולהתראות');
         }
 
         case 'ab': {
             if (!kid || v !== '1') return kid ? kidScreen(n, c, kids, kid) : kidsMenu(n, c, kids);
             await markAbsent(env, tenant.id, c.meeting.id, kid.id, { phone: c.phone || null, source: 'phone' });
             await log(env, c, 'absent', kid.id);
-            return backToKids(env, n, c, ['העדכון נקלט, המלמד ייצור עמכם קשר', c.phone ? '' : 'שימו לב, המספר שלכם חסוי ולכן נא לפנות גם למזכירות']);
+            return backToKids(env, n, c, ['העדכון נקלט, נא ליצור קשר עם המלמד אחרי האסיפה']);
         }
 
         case 'cx': {

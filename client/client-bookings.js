@@ -76,9 +76,9 @@ export const BookingsView = {
                 <div class="stat-card"><div class="stat-ico"><i class="fas fa-user-graduate"></i></div><div><div class="stat-label">תלמידים באסיפה</div><div class="stat-value num">${data.totals.students}</div></div></div>
                 <div class="stat-card"><div class="stat-ico green"><i class="fas fa-check"></i></div><div><div class="stat-label">קבעו פגישה</div><div class="stat-value num">${data.totals.booked}</div></div></div>
                 <div class="stat-card"><div class="stat-ico amber"><i class="fas fa-hourglass-half"></i></div><div><div class="stat-label">עדיין לא קבעו</div><div class="stat-value num">${data.totals.missing}</div></div></div>
-                <div class="stat-card"><div class="stat-ico violet"><i class="fas fa-phone-volume"></i></div><div><div class="stat-label">לא יגיעו — המלמד יחזור</div><div class="stat-value num">${data.totals.absent}</div></div></div>
+                <div class="stat-card"><div class="stat-ico violet"><i class="fas fa-phone-volume"></i></div><div><div class="stat-label">לא ישתתפו — ייצרו קשר עם המלמד</div><div class="stat-value num">${data.totals.absent}</div></div></div>
             </div>
-            ${absents.length ? `<div class="card flush"><div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-phone-volume"></i> ביקשו שהמלמד יחזור אליהם</h3></div>
+            ${absents.length ? `<div class="card flush"><div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-phone-volume"></i> לא ישתתפו באסיפה — ייצרו קשר עם המלמד אחרי האסיפה</h3></div>
                 <div class="table-container"><table class="modern-table"><thead><tr><th>תלמיד</th><th>כיתה</th><th>טלפון</th><th>מתי</th><th>טופל</th></tr></thead>
                 <tbody>${absents.map(r => `<tr><td><b>${esc(r.first_name)} ${esc(r.last_name)}</b></td><td>${esc(r.class_name)}</td><td>${phones(r)}</td>
                     <td class="num text-muted">${esc(r.absent_at || '')}</td><td><label class="check"><input type="checkbox" data-handled="${r.student_id}" ${r.handled ? 'checked' : ''}> טופל</label></td></tr>`).join('')}</tbody></table></div></div>` : ''}
