@@ -20,6 +20,7 @@ import clientMeetingsJs from './client/client-meetings.js';
 import clientAdminJs from './client/client-admin.js';
 import clientBookingsJs from './client/client-bookings.js';
 import clientPhoneJs from './client/client-phone.js';
+import clientVoiceJs from './client/client-voice.js';
 import regIndexHtml from './registration/client/index.html';
 import regCss from './registration/client/reg.css';
 import regAppJs from './registration/client/client-reg-app.js';
@@ -43,6 +44,7 @@ import { listMeetings, createMeeting, meetingDetails, updateMeeting, deleteMeeti
 import { dashboard } from './dashboard.js';
 import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, updateAbsence, callLog, addBlock, removeBlock, freeTimes, adminBook } from './phone.js';
 import { handleYemot, findTenant } from './yemot.js';
+import { applyVoice, getVoice, updateVoice, uploadVoice, deleteVoice, playVoice, syncVoice } from './voice.js';
 import { handleRegYemot, exitTo } from './registration/reg_yemot.js';
 import { getRegSettings, updateRegSettings, regSettings } from './registration/reg_settings.js';
 import { audioStatus, uploadAudio, disableAudio, playAudio, listRecordings } from './registration/reg_yemot_api.js';
@@ -68,7 +70,8 @@ const FILES = {
     '/client-meetings.js': [clientMeetingsJs, JS],
     '/client-admin.js': [clientAdminJs, JS],
     '/client-bookings.js': [clientBookingsJs, JS],
-    '/client-phone.js': [clientPhoneJs, JS]
+    '/client-phone.js': [clientPhoneJs, JS],
+    '/client-voice.js': [clientVoiceJs, JS]
 };
 const REG_FILES = {
     '/reg.css': [regCss, CSS],
@@ -138,6 +141,12 @@ const ROUTES = [
     ['PUT', /^\/meetings\/(\d+)\/absences\/(\d+)$/, (r, e, c, p) => updateAbsence(r, e, c, +p[1], +p[2])],
 
     ['GET', /^\/phone-settings$/, (r, e, c) => getPhoneSettings(e, c)],
+    ['GET', /^\/voice$/, (r, e, c) => getVoice(e, c)],
+    ['PUT', /^\/voice$/, (r, e, c) => updateVoice(r, e, c)],
+    ['POST', /^\/voice\/upload$/, (r, e, c) => uploadVoice(r, e, c)],
+    ['POST', /^\/voice\/sync$/, (r, e, c) => syncVoice(e, c)],
+    ['GET', /^\/voice\/play\/(\w+)$/, (r, e, c, m) => playVoice(e, c, m[1])],
+    ['DELETE', /^\/voice\/(\w+)$/, (r, e, c, m) => deleteVoice(e, c, m[1])],
     ['PUT', /^\/phone-settings$/, (r, e, c) => updatePhoneSettings(r, e, c)],
     ['GET', /^\/calls$/, (r, e, c) => callLog(e, c)],
 
@@ -206,7 +215,7 @@ export default {
                         for (const [k, v] of form.entries()) if (!url.searchParams.has(k)) url.searchParams.append(k, String(v));
                     } catch (e) { /* גוף ריק */ }
                 }
-                return reg ? await handleRegYemot(url, env, ym[2], ctx) : await handleYemot(url, env, ym[2]);
+                return reg ? await handleRegYemot(url, env, ym[2], ctx) : await applyVoice(await handleYemot(url, env, ym[2]), await findTenant(env, url, ym[2]));
             } catch (e) {
                 console.error(ym[1], e && e.stack || e);
                 const params = [...url.searchParams.entries()].filter(([k]) => !/token|password/i.test(k)).map(([k, v]) => `${k}=${v}`).join('&');

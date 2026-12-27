@@ -10,6 +10,7 @@ import { MeetingsView } from './client-meetings.js';
 import { AdminView } from './client-admin.js';
 import { BookingsView } from './client-bookings.js';
 import { PhoneView } from './client-phone.js';
+import { VoiceView } from './client-voice.js';
 
 const API_BASE = '/asifa/api';
 const TOKEN_KEY = 'asifa_token';
@@ -150,6 +151,7 @@ const VIEWS = {
     meetings: { title: 'אסיפות', icon: 'fa-calendar-alt', view: MeetingsView, scope: 'tenant' },
     bookings: { title: 'פגישות שנקבעו', icon: 'fa-clock', view: BookingsView, scope: 'tenant' },
     phone: { title: 'הגדרות טלפון', icon: 'fa-phone-alt', view: PhoneView, scope: 'tenant', phone: true },
+    voice: { title: 'הקלטות לטלפון', icon: 'fa-microphone-alt', view: VoiceView, scope: 'tenant', phone: true },
     admin: { title: 'מוסדות והרשאות', icon: 'fa-user-shield', view: AdminView, scope: 'super' }
 };
 
