@@ -181,6 +181,12 @@ const VERSIONS = [
         `INSERT INTO ${t.regFamilies} (id, name, notes, created_at) SELECT id, name, NULL, created_at FROM ${t.regParents}`,
         `UPDATE ${t.regParents} SET family_id = id`,
         `CREATE INDEX IF NOT EXISTS ${t.regParents}_family ON ${t.regParents}(family_id)`
+    ],
+    // גרסה 6 — מרווח ביטחון בסוף כל כיתה: הדקות האחרונות נפתחות להורים רק כשכל השאר מלא.
+    //            reserve_minutes באסיפה = ברירת המחדל לכל הכיתות; בכיתה (NULL = כמו האסיפה)
+    t => [
+        `ALTER TABLE ${t.meetings} ADD COLUMN reserve_minutes INTEGER NOT NULL DEFAULT 15`,
+        `ALTER TABLE ${t.meetingClasses} ADD COLUMN reserve_minutes INTEGER`
     ]
 ];
 

@@ -50,9 +50,28 @@ export async function familyBusy(env, tenantId, meetingId, familyIds, exceptStud
 }
 
 // סוף הזמן הפתוח להרשמה בכיתה (בדקות). meeting: שורת האסיפה (capacity_mode, capacity_margin)
+// מרווח ביטחון: הדקות האחרונות בכיתה סגורות להורים, ונפתחות רק כשאין יותר שום שעה פנויה לפניהן
+// (כיתה: reserve_minutes; ריק = של האסיפה; ברירת מחדל 15). המנהל באתר קובע בכל השעות.
 export async function windowEnd(env, tenantId, meeting, setup) {
-    if (meeting.capacity_mode === 'all') return setup.end;
     const t = tables(tenantId);
+    const min0 = setup.durations[0] || 5;
+    const mc = await env.DB.prepare(`SELECT reserve_minutes FROM ${t.meetingClasses} WHERE meeting_id = ? AND class_id = ?`).bind(meeting.id, setup.class_id).first();
+    const reserve = Math.max(0, mc && mc.reserve_minutes !== null && mc.reserve_minutes !== undefined ? mc.reserve_minutes : (meeting.reserve_minutes ?? 15));
+    const cap = Math.max(setup.start, setup.end - reserve);
+    let reserveOpen = reserve === 0 || cap <= setup.start;
+    if (!reserveOpen) {
+        // יש עוד מקום לפגישה הקצרה לפני המרווח? אם לא — המרווח נפתח
+        const { results } = await env.DB.prepare(`SELECT slot_min FROM ${t.slots} WHERE meeting_id = ? AND class_id = ?`).bind(meeting.id, setup.class_id).all();
+        const taken = new Set(results.map(r => r.slot_min));
+        reserveOpen = true;
+        for (let s = setup.start; s + min0 <= cap && reserveOpen; s += setup.step) {
+            let free = true;
+            for (let x = s; x < s + min0; x += setup.step) if (taken.has(x)) { free = false; break; }
+            if (free) reserveOpen = false;
+        }
+    }
+    const limitEnd = reserveOpen ? setup.end : cap;
+    if (meeting.capacity_mode === 'all') return limitEnd;
     const r = await env.DB.prepare(`SELECT
             (SELECT COUNT(*) FROM ${t.students} WHERE class_id = ?2) students,
             (SELECT COUNT(*) FROM ${t.absences} a JOIN ${t.students} s ON s.id = a.student_id WHERE a.meeting_id = ?1 AND s.class_id = ?2) absent,
@@ -64,7 +83,7 @@ export async function windowEnd(env, tenantId, meeting, setup) {
     const waiting = Math.max(0, r.students - r.booked - r.absent);
     const need = r.booked_minutes + waiting * min + Math.max(0, meeting.capacity_margin ?? 1) * min;
     const end = setup.start + Math.ceil(need / setup.step) * setup.step;
-    return Math.min(setup.end, Math.max(end, r.last_end));
+    return Math.min(limitEnd, Math.max(end, Math.min(r.last_end, limitEnd)));
 }
 
 // כל שעות ההתחלה הפנויות לתור באורך duration, כרונולוגי

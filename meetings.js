@@ -56,7 +56,7 @@ export async function meetingDetails(env, ctx, id) {
     const m = shape(await getMeeting(env, t, id));
     const { results } = await env.DB.prepare(`SELECT c.id class_id, c.name class_name, c.teacher_name,
             (SELECT COUNT(*) FROM ${t.students} s WHERE s.class_id = c.id) students,
-            mc.start_time, mc.end_time, mc.durations
+            mc.start_time, mc.end_time, mc.durations, mc.reserve_minutes
         FROM ${t.classes} c LEFT JOIN ${t.meetingClasses} mc ON mc.class_id = c.id AND mc.meeting_id = ?
         ORDER BY c.sort_order, c.name`).bind(id).all();
     m.classes = results.map(r => ({ ...r, included: !!r.start_time, durations: r.durations ? parse(r.durations) : [] }));
@@ -93,10 +93,12 @@ export async function updateMeeting(request, env, ctx, id) {
     // זמן פתוח בכל כיתה: auto = לפי הביקוש (לא נוכל להגיע מקצר מהסוף), all = כל השעות
     const capMode = b.capacity_mode === 'all' || b.capacity_mode === 'auto' ? b.capacity_mode : (m.capacity_mode || 'auto');
     const capMargin = b.capacity_margin !== undefined ? Math.min(20, Math.max(0, int(b.capacity_margin) || 0)) : (m.capacity_margin ?? 1);
+    // מרווח ביטחון בסוף (דקות) — לכל הכיתות; כיתה יכולה לקבוע אחרת
+    const reserve = b.reserve_minutes !== undefined ? Math.min(120, Math.max(0, int(b.reserve_minutes) || 0)) : (m.reserve_minutes ?? 15);
     const stmts = [env.DB.prepare(`UPDATE ${t.meetings} SET name = ?, meeting_date = ?, durations = ?, notes = ?, phone_status = ?, booking_closes_at = ?,
-            open_at = ?, early_open_at = ?, early_min_kids = ?, capacity_mode = ?, capacity_margin = ?, updated_at = ? WHERE id = ?`)
+            open_at = ?, early_open_at = ?, early_min_kids = ?, capacity_mode = ?, capacity_margin = ?, reserve_minutes = ?, updated_at = ? WHERE id = ?`)
         .bind(name, date, JSON.stringify(durations), b.notes !== undefined ? (str(b.notes, 1000) || null) : m.notes, phoneStatus, closes,
-            openAt, earlyAt, earlyKids, capMode, capMargin, getLocalTime(), id)];
+            openAt, earlyAt, earlyKids, capMode, capMargin, reserve, getLocalTime(), id)];
 
     if (Array.isArray(b.classes)) {
         const { results: all } = await env.DB.prepare(`SELECT id, name FROM ${t.classes}`).all();
@@ -114,8 +116,9 @@ export async function updateMeeting(request, env, ctx, id) {
             const booked = await env.DB.prepare(`SELECT COUNT(*) n FROM ${t.bookings} WHERE meeting_id = ? AND class_id = ? AND (start_min < ? OR start_min + duration > ?)`)
                 .bind(id, classId, toMinutes(c.start_time), toMinutes(c.end_time)).first();
             if (booked.n) throw conflict(`בכיתה ${label} יש ${booked.n} תורים מחוץ לשעות החדשות. בטלו אותם קודם`);
-            stmts.push(env.DB.prepare(`INSERT INTO ${t.meetingClasses} (meeting_id, class_id, start_time, end_time, durations) VALUES (?, ?, ?, ?, ?)`)
-                .bind(id, classId, c.start_time, c.end_time, JSON.stringify(d)));
+            const cr = c.reserve_minutes === '' || c.reserve_minutes === null || c.reserve_minutes === undefined ? null : Math.min(120, Math.max(0, int(c.reserve_minutes) || 0));
+            stmts.push(env.DB.prepare(`INSERT INTO ${t.meetingClasses} (meeting_id, class_id, start_time, end_time, durations, reserve_minutes) VALUES (?, ?, ?, ?, ?, ?)`)
+                .bind(id, classId, c.start_time, c.end_time, JSON.stringify(d), cr));
         }
         const { results: withBookings } = await env.DB.prepare(`SELECT DISTINCT class_id FROM ${t.bookings} WHERE meeting_id = ?`).bind(id).all();
         const dropped = withBookings.find(x => !seen.has(x.class_id));

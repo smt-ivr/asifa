@@ -152,7 +152,7 @@ textarea.input { resize: vertical; min-height: 70px; }
 .notice i { margin-top: 2px; }
 
 /* ---------- אסיפה: שורת כיתה ---------- */
-.class-row { display: grid; grid-template-columns: 30px minmax(150px, 1.4fr) 110px 110px minmax(150px, 1.4fr) minmax(120px, 1fr); gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border-color); }
+.class-row { display: grid; grid-template-columns: 30px minmax(150px, 1.4fr) 110px 110px minmax(150px, 1.4fr) 80px minmax(120px, 1fr); gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border-color); }
 .class-row:last-child { border-bottom: 0; }
 .class-row.head { background: #f1f5f9; color: var(--text-muted); font-weight: 600; font-size: .8rem; padding-top: 8px; padding-bottom: 8px; }
 .class-row.off > *:not(:first-child):not(:nth-child(2)) { opacity: .35; pointer-events: none; }
