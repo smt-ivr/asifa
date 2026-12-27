@@ -56,10 +56,9 @@ export const SettingsView = {
                     <p class="card-desc">להדביק בהגדרות שלוחת הרישום (ext.ini):</p>
                     <div class="code-box">${esc(d.ext_ini)}</div>
                     <button class="btn btn-sm btn-outline" id="sCopy" style="margin-top:8px"><i class="fas fa-copy"></i> העתקה</button>
-                    <label class="field" style="margin-top:14px"><span>טוקן של ימות המשיח</span>
-                        <div class="token-line"><input class="input ltr-input masked" id="sToken" type="text" name="ym-key-field" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="${s.token_set ? `מוגדר ${esc(s.token_hint)} — להחלפה הקלידו חדש` : 'מספר מערכת:סיסמה, או מפתח API'}">
-                            ${s.token_set ? '<button class="btn btn-sm btn-danger" id="sTokenClear" type="button">מחיקה</button>' : ''}</div>
-                        <small>לצורך העלאת קבצי השמע והשמעת הקלטות השמות. נשמר בשרת בלבד ולא מוצג שוב</small></label>
+                    <div class="notice" style="margin-top:14px"><i class="fas fa-${s.conn && s.conn.connected ? 'check-circle' : 'info-circle'}"></i><span>${s.conn && s.conn.connected
+                        ? `המוסד מחובר למערכת ימות ${esc(s.conn.system)} — העלאת קבצי השמע והשמעת ההקלטות עובדות דרך החיבור הזה`
+                        : 'להעלאת קבצי שמע ולהשמעת הקלטות — חברו את המוסד לימות פעם אחת, במערכת הניהול: "הקלטות לטלפון" ← "חיבור לימות"'}</span></div>
                     <div class="form-grid" style="margin-top:10px">
                         <label class="field"><span>נתיב שלוחת הרישום בימות</span><input class="input ltr-input" id="sExtPath" value="${esc(s.ext_path)}" placeholder="/5">
                             <small>לשם יועלו הקבצים (אם לא הוגדרה תיקיית קבצים)</small></label>
@@ -238,7 +237,7 @@ export const SettingsView = {
                 inp.value = '';
                 if (!file) return;
                 const key = inp.dataset.up;
-                if (!s.token_set) return fail(new Error('להעלאה צריך קודם להגדיר טוקן של ימות ונתיב שלוחה, ולשמור'));
+                if (!s.token_set) return fail(new Error('להעלאה צריך קודם לחבר את המוסד לימות ולהגדיר נתיב שלוחה'));
                 if (file.size > 15 * 1024 * 1024) return fail(new Error('הקובץ גדול מדי (עד 15MB)'));
                 const st = $(`[data-state="${key}"]`, el);
                 st.textContent = 'מעלה...';
@@ -284,7 +283,7 @@ export const SettingsView = {
                 texts: Object.fromEntries($$('.f-text', el).map(i => [i.dataset.text, i.value])),
                 ext_path: $('#sExtPath', el).value,
                 voice_folder: $('#sVoice', el).value,
-                yemot_token: $('#sToken', el).value.trim() || undefined,
+                
                 steps: Object.fromEntries(d.steps.map(st => [st.key, $(`#step_${st.key}`, el).checked])),
                 tracks: {
                     pre: { name: $('#tPreName', el).value, year: $('#tPreYear', el).value },

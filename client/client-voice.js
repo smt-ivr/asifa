@@ -4,6 +4,7 @@
 //  קטע שלא הוקלט (ושמות ילדים ומלמדים) — ממשיך בהקראה ממוחשבת.
 // ============================================================
 import { get, put, post, del, esc, $, $$, ok, fail, confirmDialog, getToken, state } from './client-app.js';
+import { connBar, bindConnBar } from './client-yemot-conn.js';
 
 // ---------- שמע ----------
 // כל הקלטה / קובץ -> WAV מונו 8000Hz 16bit (הפורמט של ימות)
@@ -64,16 +65,12 @@ export const VoiceView = {
                 <p>מקליטים כל קטע בשפה שרוצים (למשל אידיש). קטע שלא הוקלט, ושמות הילדים והמלמדים, נשארים בטקסט של ימות (הקראה)</p></div>
                 <div class="actions"><button class="btn btn-outline" id="vPrint"><i class="fas fa-print"></i> רשימת כל הטקסטים להדפסה</button></div></div>
             <div class="card">
-                <div class="form-grid">
-                    <label class="field"><span>תיקייה במערכת ימות לשמירת ההקלטות</span><input class="input ltr-input" id="vFolder" value="${esc(d.folder)}" placeholder="7/voice"></label>
-                    <label class="field"><span>טוקן של ימות המשיח ${d.token_set ? `<span class="text-muted">(שמור ${esc(d.token_hint)})</span>` : ''}</span><input class="input ltr-input" id="vToken" type="password" autocomplete="off" placeholder="${d.token_set ? 'להחלפה — הדביקו טוקן חדש' : 'מספר מערכת:סיסמה או טוקן'}"></label>
-                    <label class="check full"><input type="checkbox" id="vOn" ${d.enabled ? 'checked' : ''}> להשמיע את ההקלטות בקו (כשכבוי — הכול בטקסט של ימות, ואפשר להעלות בינתיים)</label>
-                </div>
-                <div class="toolbar" style="margin-top:12px">
-                    <button class="btn btn-primary" id="vSave"><i class="fas fa-save"></i> שמירה</button>
-                    <button class="btn btn-outline" id="vSync"><i class="fas fa-sync"></i> בדיקה מול ימות</button>
-                    <span class="text-muted">הוקלטו ${done} מתוך ${total} קטעים</span></div>
-                <p class="text-muted" style="margin-top:8px">ההקלטות נשמרות כקבצים בתיקייה שבחרתם (asifa_....wav). הקטעים מושמעים לפי הסדר — כמו בעברית, כך שכל קטע צריך להתחבר לשם / לשעה שאחריו</p>
+                ${connBar(d.conn)}
+                <label class="check" style="margin-top:12px"><input type="checkbox" id="vOn" ${d.enabled ? 'checked' : ''}> להשמיע את ההקלטות בקו (כשכבוי — הכול בטקסט של ימות, ואפשר להעלות בינתיים)</label>
+                <div class="toolbar" style="margin-top:10px">
+                    ${d.conn.connected ? '<button class="btn btn-sm btn-outline" id="vSync"><i class="fas fa-sync"></i> בדיקה מול ימות</button>' : ''}
+                    <span class="text-muted">הועלו ${done} מתוך ${total} קטעים</span></div>
+                <p class="text-muted" style="margin-top:8px">הקטעים מושמעים לפי הסדר — כמו בעברית, כך שכל קטע צריך להתחבר לשם / לשעה שאחריו</p>
             </div>
             ${d.groups.map(g => {
                 const rows = d.rows.filter(r => r.group === g);
@@ -107,14 +104,11 @@ export const VoiceView = {
                 try { await del(`/voice/${b.closest('tr').dataset.key}`); await VoiceView.render(el); } catch (e) { fail(e); }
             };
         });
-        $('#vSave', el).onclick = async () => {
-            try {
-                await put('/voice', { enabled: $('#vOn', el).checked, folder: $('#vFolder', el).value, yemot_token: $('#vToken', el).value.trim() || undefined });
-                ok('נשמר');
-                await VoiceView.render(el);
-            } catch (e) { fail(e); }
+        bindConnBar(el, () => VoiceView.render(el));
+        $('#vOn', el).onchange = async e => {
+            try { await put('/voice', { enabled: e.target.checked }); ok(e.target.checked ? 'ההקלטות יושמעו בקו' : 'הקו חזר לטקסט של ימות'); } catch (er) { e.target.checked = !e.target.checked; fail(er); }
         };
-        $('#vSync', el).onclick = async () => {
+        if ($('#vSync', el)) $('#vSync', el).onclick = async () => {
             try { await post('/voice/sync'); ok('עודכן לפי הקבצים שבימות'); await VoiceView.render(el); } catch (e) { fail(e); }
         };
         $('#vPrint', el).onclick = () => printList(d);

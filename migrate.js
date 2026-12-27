@@ -10,6 +10,7 @@ import m0005 from './migrations/0005_registration.sql';
 import m0006 from './migrations/0006_mcp_keys.sql';
 import m0007 from './migrations/0007_mcp_oauth.sql';
 import m0008 from './migrations/0008_error_log.sql';
+import m0009 from './migrations/0009_yemot_conn.sql';
 
 const MIGRATIONS = [
     { version: 1, name: '0001_platform', sql: m0001 },
@@ -19,7 +20,8 @@ const MIGRATIONS = [
     { version: 5, name: '0005_registration', sql: m0005 },
     { version: 6, name: '0006_mcp_keys', sql: m0006 },
     { version: 7, name: '0007_mcp_oauth', sql: m0007 },
-    { version: 8, name: '0008_error_log', sql: m0008 }
+    { version: 8, name: '0008_error_log', sql: m0008 },
+    { version: 9, name: '0009_yemot_conn', sql: m0009 }
 ];
 let ready = null;
 

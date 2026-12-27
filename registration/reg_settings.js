@@ -143,7 +143,7 @@ export async function getRegSettings(env, ctx) {
     const url = await regApiUrl(env, ctx.tenant.id);
     const { yemot_token, files: _old, ...settings } = regSettings(ctx.tenant);
     return {
-        settings: { ...settings, token_set: !!yemot_token, token_hint: yemot_token ? `••••${yemot_token.slice(-4)}` : '' },
+        settings: { ...settings, token_set: !!(yemot_token || ctx.tenant.yemot_token), conn: { connected: !!ctx.tenant.yemot_token, system: ctx.tenant.yemot_system || '' } },
         defaults: (({ yemot_token: _t, ...d }) => d)(defaultSettings()),
         files: FILES.map(([key, name, label, hint]) => ({ key, name, label, hint })),
         default_texts: defaultTexts(settings),

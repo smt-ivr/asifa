@@ -7,7 +7,7 @@
 //  השכבה הזו עובדת על התשובה המוכנה של yemot.js, כך ששינוי ניסוח שם לא שובר כלום (פשוט חוזר להקראה).
 //
 //  GET    /voice                 הרשימה + מה הוקלט + הגדרות
-//  PUT    /voice                 { enabled, folder, yemot_token, clear_token }
+//  PUT    /voice                 { enabled }   (החיבור לימות — yemot_conn.js, פעם אחת למוסד)
 //  POST   /voice/upload          { key, data: base64 wav }
 //  DELETE /voice/:key            הפסקת השמעה (הקובץ נשאר בימות)
 //  GET    /voice/play/:key       השמעה בממשק (דרך השרת, הטוקן לא יוצא לדפדפן)
@@ -16,6 +16,10 @@
 import { ApiError, badRequest, forbidden, readJson, str } from './http.js';
 import { requireTenant } from './auth.js';
 import { phoneSettings, PHONE_DEFAULTS } from './phone.js';
+import { tenantToken, connStatus } from './yemot_conn.js';
+
+// התיקייה במערכת ימות של המוסד שבה נשמרות ההקלטות — קבועה, לא צריך להגדיר
+const FOLDER = 'asifa_voice';
 
 const YM = 'https://www.call2all.co.il/ym/api/';
 const MAX_UPLOAD = 8 * 1024 * 1024;
@@ -99,7 +103,7 @@ const ivr = folder => `ivr2:/${String(folder || '').replace(/^\/+|\/+$/g, '')}`;
 
 function voiceOf(tenant) {
     const v = phoneSettings(tenant).voice || {};
-    return { enabled: !!v.enabled, folder: v.folder || '', token: v.token || '', have: v.have || {} };
+    return { enabled: !!v.enabled, folder: FOLDER, token: tenantToken(tenant) || '', have: v.have || {} };
 }
 
 // הטקסט הנוכחי של הגדרות המוסד (פתיחה עם שם המוסד וכו')
@@ -174,14 +178,13 @@ function canEdit(ctx) {
 function ready(ctx) {
     canEdit(ctx);
     const v = voiceOf(ctx.tenant);
-    if (!v.token) throw new ApiError(409, 'no_token', 'לא הוגדר טוקן של ימות המשיח — הגדירו אותו למעלה ושמרו');
-    if (!v.folder) throw badRequest('יש להגדיר את התיקייה בימות שבה יישמרו ההקלטות');
+    if (!v.token) throw new ApiError(409, 'no_conn', 'המוסד עדיין לא מחובר למערכת ימות — לחצו "חיבור לימות"');
     return v;
 }
 
 async function saveVoice(env, ctx, voice) {
     const s = phoneSettings(ctx.tenant);
-    s.voice = voice;
+    s.voice = { enabled: voice.enabled, have: voice.have };   // הטוקן בחיבור של המוסד, התיקייה קבועה
     await env.DB.prepare('UPDATE tenants SET phone_settings = ? WHERE id = ?').bind(JSON.stringify(s), ctx.tenant.id).run();
     ctx.tenant = { ...ctx.tenant, phone_settings: JSON.stringify(s) };
 }
@@ -198,7 +201,7 @@ export async function getVoice(env, ctx) {
         return { key, text, group: 'טקסטים מהגדרות הטלפון', where: label, recorded: !!v.have[key], stale: !!v.have[key] && v.have[key] !== hash(text), empty: !text };
     });
     return {
-        enabled: v.enabled, folder: v.folder, token_set: !!v.token, token_hint: v.token ? `••••${v.token.slice(-4)}` : '',
+        enabled: v.enabled, conn: connStatus(ctx.tenant),
         rows: [...settingsRows, ...ENTRIES.map(e => ({ ...e, recorded: !!v.have[e.key] }))],
         groups: ['טקסטים מהגדרות הטלפון', ...GROUPS.map(g => g[0])],
         custom_texts: SETTING_TEXTS.some(([k]) => s[k] !== PHONE_DEFAULTS[k])
@@ -210,18 +213,6 @@ export async function updateVoice(request, env, ctx) {
     const b = await readJson(request);
     const v = voiceOf(ctx.tenant);
     if (b.enabled !== undefined) v.enabled = !!b.enabled;
-    if (b.folder !== undefined) {
-        const f = str(b.folder, 80).replace(/\\/g, '/').replace(/^ivr2:/, '').replace(/^\/+|\/+$/g, '');
-        if (f && !/^[A-Za-z0-9_\/-]+$/.test(f)) throw badRequest('נתיב התיקייה יכול להכיל רק ספרות, אותיות באנגלית וסלש, למשל 7/voice');
-        v.folder = f;
-    }
-    if (b.yemot_token) {
-        const tk = str(b.yemot_token, 200).replace(/\s/g, '');
-        if (tk.length < 8) throw badRequest('הטוקן קצר מדי');
-        v.token = tk;
-    }
-    if (b.clear_token) v.token = '';
-    if (v.enabled && !v.folder) throw badRequest('כדי להפעיל הקלטות יש להגדיר תיקייה בימות');
     await saveVoice(env, ctx, v);
     return getVoice(env, ctx);
 }

@@ -10,6 +10,7 @@
 import { ApiError, badRequest, readJson, str } from '../http.js';
 import { requireTenant } from '../auth.js';
 import { regSettings, saveRegSettings, FILES } from './reg_settings.js';
+import { tenantToken } from '../yemot_conn.js';
 
 const YM = 'https://www.call2all.co.il/ym/api/';
 const MAX_UPLOAD = 15 * 1024 * 1024;
@@ -17,8 +18,10 @@ const MAX_UPLOAD = 15 * 1024 * 1024;
 function tokenOf(ctx) {
     requireTenant(ctx);
     const s = regSettings(ctx.tenant);
-    if (!s.yemot_token) throw new ApiError(409, 'no_token', 'לא הוגדר טוקן של ימות המשיח — הגדירו אותו במסך ההגדרות');
-    return { s, token: s.yemot_token };
+    // החיבור של המוסד לימות (פעם אחת לכל המערכת); טוקן ישן מהגדרות הרישום — רק אם אין חיבור
+    const token = tenantToken(ctx.tenant) || s.yemot_token;
+    if (!token) throw new ApiError(409, 'no_conn', 'המוסד עדיין לא מחובר למערכת ימות — חברו אותו במסך "הקלטות לטלפון" (חיבור לימות)');
+    return { s, token };
 }
 
 async function ym(method, params, init) {
