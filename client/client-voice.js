@@ -1,6 +1,6 @@
 // ============================================================
 //  client-voice.js — הקלטות לקו הטלפוני (למשל באידיש)
-//  כל קטע שהקו אומר: הקלטה בדפדפן או העלאת קובץ -> נשמר במערכת ימות של המוסד.
+//  כל קטע שהקו אומר: העלאת קובץ הקלטה -> נשמר במערכת ימות של המוסד.
 //  קטע שלא הוקלט (ושמות ילדים ומלמדים) — ממשיך בהקראה ממוחשבת.
 // ============================================================
 import { get, put, post, del, esc, $, $$, ok, fail, confirmDialog, getToken, state } from './client-app.js';
@@ -46,20 +46,6 @@ async function fetchRecording(key) {
     return res.blob();
 }
 
-// ---------- הקלטה ----------
-let rec = null;
-async function startRec() {
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e) { throw new Error('אין גישה למיקרופון — אשרו גישה בדפדפן'); }
-    const mr = new MediaRecorder(stream);
-    const chunks = [];
-    mr.ondataavailable = e => e.data.size && chunks.push(e.data);
-    const done = new Promise(res => { mr.onstop = () => { stream.getTracks().forEach(t => t.stop()); res(new Blob(chunks, { type: mr.mimeType })); }; });
-    mr.start();
-    rec = { mr, done };
-}
-async function stopRec() { if (!rec) return null; const r = rec; rec = null; r.mr.stop(); return r.done; }
-
 // ---------- מסך ----------
 export const VoiceView = {
     async render(el) {
@@ -68,21 +54,20 @@ export const VoiceView = {
         const done = d.rows.filter(r => r.recorded && !r.stale && !r.empty).length, total = d.rows.filter(r => !r.empty).length;
         const row = r => `<tr data-key="${r.key}">
             <td>${esc(r.text) || '<span class="text-muted">(ריק)</span>'}<div class="text-muted" style="font-size:12px">${esc(r.where)}</div></td>
-            <td class="v-state">${r.empty ? '' : r.stale ? '<span class="badge badge-warning">הטקסט השתנה — להקליט מחדש</span>' : r.recorded ? '<span class="badge badge-success">הוקלט</span>' : '<span class="badge">הקראה ממוחשבת</span>'}</td>
+            <td class="v-state">${r.empty ? '' : r.stale ? '<span class="badge badge-warning">הטקסט השתנה — להקליט מחדש</span>' : r.recorded ? '<span class="badge badge-success">הוקלט</span>' : '<span class="badge">טקסט של ימות</span>'}</td>
             <td style="white-space:nowrap">${r.empty ? '' : `
-                <button class="btn btn-sm btn-primary" data-rec title="הקלטה במיקרופון"><i class="fas fa-microphone"></i> הקלטה</button>
-                <label class="btn btn-sm btn-outline" title="העלאת קובץ שמע (wav / mp3)"><i class="fas fa-upload"></i><input type="file" accept="audio/*" data-file hidden></label>
+                <label class="btn btn-sm btn-primary" title="העלאת קובץ שמע (wav / mp3 / m4a)"><i class="fas fa-upload"></i> ${r.recorded ? 'החלפה' : 'העלאת הקלטה'}<input type="file" accept="audio/*" data-file hidden></label>
                 ${r.recorded ? `<button class="btn btn-sm btn-outline" data-play title="השמעה"><i class="fas fa-play"></i></button>
                 <button class="btn btn-sm btn-outline" data-off title="הפסקת השמעה — חזרה להקראה"><i class="fas fa-times"></i></button>` : ''}`}</td></tr>`;
         el.innerHTML = `
             <div class="page-head"><div><h2><i class="fas fa-microphone-alt"></i> הקלטות לקו הטלפוני</h2>
-                <p>מקליטים כל קטע בשפה שרוצים (למשל אידיש). קטע שלא הוקלט, ושמות הילדים והמלמדים, ממשיכים בהקראה ממוחשבת</p></div>
+                <p>מקליטים כל קטע בשפה שרוצים (למשל אידיש). קטע שלא הוקלט, ושמות הילדים והמלמדים, נשארים בטקסט של ימות (הקראה)</p></div>
                 <div class="actions"><button class="btn btn-outline" id="vPrint"><i class="fas fa-print"></i> רשימת כל הטקסטים להדפסה</button></div></div>
             <div class="card">
                 <div class="form-grid">
                     <label class="field"><span>תיקייה במערכת ימות לשמירת ההקלטות</span><input class="input ltr-input" id="vFolder" value="${esc(d.folder)}" placeholder="7/voice"></label>
                     <label class="field"><span>טוקן של ימות המשיח ${d.token_set ? `<span class="text-muted">(שמור ${esc(d.token_hint)})</span>` : ''}</span><input class="input ltr-input" id="vToken" type="password" autocomplete="off" placeholder="${d.token_set ? 'להחלפה — הדביקו טוקן חדש' : 'מספר מערכת:סיסמה או טוקן'}"></label>
-                    <label class="check full"><input type="checkbox" id="vOn" ${d.enabled ? 'checked' : ''}> להשמיע את ההקלטות בקו (כשכבוי — הכול בהקראה ממוחשבת, ואפשר להקליט בינתיים)</label>
+                    <label class="check full"><input type="checkbox" id="vOn" ${d.enabled ? 'checked' : ''}> להשמיע את ההקלטות בקו (כשכבוי — הכול בטקסט של ימות, ואפשר להעלות בינתיים)</label>
                 </div>
                 <div class="toolbar" style="margin-top:12px">
                     <button class="btn btn-primary" id="vSave"><i class="fas fa-save"></i> שמירה</button>
@@ -110,35 +95,6 @@ export const VoiceView = {
             } catch (e) { fail(e); await VoiceView.render(el); }
         };
 
-        $$('[data-rec]', el).forEach(b => {
-            b.onclick = async () => {
-                const key = b.closest('tr').dataset.key;
-                if (!rec) {
-                    try { await startRec(); } catch (e) { return fail(e); }
-                    $$('[data-rec]', el).forEach(x => { if (x !== b) x.disabled = true; });
-                    b.classList.replace('btn-primary', 'btn-danger');
-                    b.innerHTML = '<i class="fas fa-stop"></i> סיום';
-                    return;
-                }
-                const blob = await stopRec();
-                $$('[data-rec]', el).forEach(x => { x.disabled = false; });
-                b.classList.replace('btn-danger', 'btn-primary');
-                b.innerHTML = '<i class="fas fa-microphone"></i> הקלטה';
-                if (!blob || !blob.size) return fail(new Error('לא הוקלט כלום'));
-                // שמיעה לפני שמירה
-                const tr = b.closest('tr');
-                const box = document.createElement('div');
-                box.className = 'toolbar';
-                box.style.marginTop = '6px';
-                box.innerHTML = `<button class="btn btn-sm btn-outline" data-a="play"><i class="fas fa-play"></i> שמיעה</button>
-                    <button class="btn btn-sm btn-primary" data-a="save"><i class="fas fa-check"></i> שמירה</button>
-                    <button class="btn btn-sm btn-outline" data-a="no"><i class="fas fa-redo"></i> ביטול</button>`;
-                tr.querySelector('td').appendChild(box);
-                $('[data-a="play"]', box).onclick = () => playBlob(blob);
-                $('[data-a="save"]', box).onclick = () => send(key, blob);
-                $('[data-a="no"]', box).onclick = () => box.remove();
-            };
-        });
         $$('[data-file]', el).forEach(inp => {
             inp.onchange = () => { const f = inp.files[0]; inp.value = ''; if (f) send(inp.closest('tr').dataset.key, f); };
         });
@@ -147,7 +103,7 @@ export const VoiceView = {
         });
         $$('[data-off]', el).forEach(b => {
             b.onclick = async () => {
-                if (!await confirmDialog('הפסקת השמעה', 'הקטע יחזור להקראה ממוחשבת (הקובץ נשאר בימות). להמשיך?', { okLabel: 'הפסקה' })) return;
+                if (!await confirmDialog('הפסקת השמעה', 'הקטע יחזור לטקסט של ימות (הקובץ נשאר בימות). להמשיך?', { okLabel: 'הפסקה' })) return;
                 try { await del(`/voice/${b.closest('tr').dataset.key}`); await VoiceView.render(el); } catch (e) { fail(e); }
             };
         });
@@ -175,7 +131,7 @@ function printList(d) {
         table{width:100%;border-collapse:collapse;font-size:13px}td,th{border:1px solid #bbb;padding:6px;vertical-align:top}th{background:#f3f4f6}
         .n{width:30px;text-align:center}.y{width:40%}.w{color:#666;font-size:11px}</style></head><body>
         <h1>כל הטקסטים של הקו הטלפוני — להקלטה</h1>
-        <p>כל שורה היא קטע אחד שמוקלט בנפרד. שמות הילדים, הכיתות והמלמדים והתאריך העברי מוקראים אוטומטית בין הקטעים.</p>
+        <p>כל שורה היא קטע אחד שמוקלט בקובץ נפרד ומועלה במסך ההקלטות. שמות הילדים, הכיתות והמלמדים והתאריך העברי מוקראים אוטומטית בין הקטעים.</p>
         ${d.groups.map(g => `<h2>${esc(g)}</h2><table><tr><th class="n">#</th><th>הנוסח בעברית</th><th class="y">הנוסח להקלטה</th></tr>
             ${d.rows.filter(r => r.group === g && !r.empty).map(r => `<tr><td class="n">${++n}</td><td>${esc(r.text)}<div class="w">${esc(r.where)}</div></td><td></td></tr>`).join('')}</table>`).join('')}
         <script>onload=()=>print()<\/script></body></html>`);
