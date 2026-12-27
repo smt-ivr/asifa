@@ -106,13 +106,14 @@ function settingText(tenant, key) {
     return String(s[key] || '').replace(/\{מוסד\}/g, tenant.name);
 }
 
-// כל הקטעים שהוקלטו (ובתוקף) למוסד: [מילים, קובץ]
+// כל הקטעים (גם שלא הוקלטו): [מילים, קובץ או null] — הארוך קודם.
+// קטע ארוך שלא הוקלט נשאר שלם בהקראה, ולא חותכים ממנו מילה מוקלטת ("לחזרה לבחירת ילד" לא נשמע עם "לבחירת" מוקלט באמצע)
 function recordedPhrases(tenant) {
     const v = voiceOf(tenant), out = [];
-    for (const e of ENTRIES) if (v.have[e.key]) out.push([words(e.text).split(' '), e.key]);
+    for (const e of ENTRIES) out.push([words(e.text).split(' '), v.have[e.key] ? e.key : null]);
     for (const [k] of SETTING_TEXTS) {
         const t = settingText(tenant, k);
-        if (t && v.have[k] && v.have[k] === hash(t)) out.push([words(t).split(' '), k]);
+        if (t) out.push([words(t).split(' '), v.have[k] && v.have[k] === hash(t) ? k : null]);
     }
     return out.sort((a, b) => b[0].length - a[0].length);
 }
@@ -164,7 +165,7 @@ function voiceItem(item, phrases, folder) {
     let tts = [];
     const flush = () => { if (tts.length) out.push(`t-${tts.join(' ')}`); tts = []; };
     const rec = key => { flush(); out.push(`f-/${folder}/${fileName(key)}`); };
-    const unit = w => { const hit = phrases.find(([p]) => p.length === 1 && p[0] === w); if (hit) rec(hit[1]); else tts.push(w); };
+    const unit = w => { const hit = phrases.find(([p]) => p.length === 1 && p[0] === w); if (hit && hit[1]) rec(hit[1]); else tts.push(w); };
     for (let i = 0; i < toks.length;) {
         const hit = phrases.find(([w]) => w.length <= toks.length - i && w.every((x, j) => toks[i + j] === x));
         // שעה: אחרי "בשעה" / "משעה" / "עד שעה"
@@ -172,7 +173,11 @@ function voiceItem(item, phrases, folder) {
             const t = timeAt(toks, i);
             if (t) { flush(); out.push(`n-${t[0][0]}`); if (t[0][1]) out.push(`n-${t[0][1]}`); i += t[1]; continue; }
         }
-        if (hit) { rec(hit[1]); i += hit[0].length; continue; }
+        if (hit && hit[1]) { rec(hit[1]); i += hit[0].length; continue; }
+        if (hit) {   // קטע שלא הוקלט — נשאר שלם בהקראה (רק ספרות בו עוברות להשמעת מספרים)
+            for (const w of hit[0]) { if (/^\d+$/.test(w)) { flush(); out.push(`n-${w}`); } else tts.push(w); }
+            i += hit[0].length; continue;
+        }
         // ספרה / מספר מקש
         if (/^\d+$/.test(toks[i])) { flush(); out.push(`n-${toks[i]}`); i++; continue; }
         // "דקה אחת"
