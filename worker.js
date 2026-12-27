@@ -21,6 +21,7 @@ import clientAdminJs from './client/client-admin.js';
 import clientBookingsJs from './client/client-bookings.js';
 import clientPhoneJs from './client/client-phone.js';
 import clientVoiceJs from './client/client-voice.js';
+import clientTzintukJs from './client/client-tzintuk.js';
 import clientYemotConnJs from './client/client-yemot-conn.js';
 import regIndexHtml from './registration/client/index.html';
 import regCss from './registration/client/reg.css';
@@ -47,6 +48,7 @@ import { dashboard } from './dashboard.js';
 import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, updateAbsence, callLog, addBlock, removeBlock, freeTimes, adminBook } from './phone.js';
 import { handleYemot, findTenant } from './yemot.js';
 import { getConn, setConn, clearConn } from './yemot_conn.js';
+import { getTzintuk, setExclude, sendTzintuk } from './tzintuk.js';
 import { applyVoice, getVoice, updateVoice, uploadVoice, deleteVoice, playVoice, syncVoice } from './voice.js';
 import { handleRegYemot, exitTo } from './registration/reg_yemot.js';
 import { getRegSettings, updateRegSettings, regSettings } from './registration/reg_settings.js';
@@ -75,6 +77,7 @@ const FILES = {
     '/client-bookings.js': [clientBookingsJs, JS],
     '/client-phone.js': [clientPhoneJs, JS],
     '/client-voice.js': [clientVoiceJs, JS],
+    '/client-tzintuk.js': [clientTzintukJs, JS],
     '/client-yemot-conn.js': [clientYemotConnJs, JS]
 };
 const REG_FILES = {
@@ -151,6 +154,9 @@ const ROUTES = [
     ['GET', /^\/yemot-conn$/, (r, e, c) => getConn(e, c)],
     ['PUT', /^\/yemot-conn$/, (r, e, c) => setConn(r, e, c)],
     ['DELETE', /^\/yemot-conn$/, (r, e, c) => clearConn(e, c)],
+    ['GET', /^\/tzintuk$/, (r, e, c, p, u) => getTzintuk(e, c, u)],
+    ['PUT', /^\/tzintuk\/exclude$/, (r, e, c) => setExclude(r, e, c)],
+    ['POST', /^\/tzintuk\/send$/, (r, e, c) => sendTzintuk(r, e, c)],
     ['GET', /^\/voice$/, (r, e, c) => getVoice(e, c)],
     ['PUT', /^\/voice$/, (r, e, c) => updateVoice(r, e, c)],
     ['POST', /^\/voice\/upload$/, (r, e, c) => uploadVoice(r, e, c)],
