@@ -83,7 +83,15 @@ const dateTimeParts = s => [...dateParts(s.slice(0, 10)), `בשעה ${speakTime(
 
 // "כיתה ד׳" -> "כיתה דלת"
 // "לאלחנן מכיתה ז" — שם הכיתה כפי שהוא (הגרש מוסר בהקראה)
-const kidLabel = k => `${k.first_name}${k.class_name ? ` מ${k.class_name}` : ''}`;
+// "מכיתה ז" — גם כשהכיתה שמורה רק כאות (ז, ז׳, י"א); שם אחר (פעוטון) -> "מהפעוטון"
+const fromClass = n => {
+    n = String(n || '').trim();
+    if (!n) return '';
+    if (/^כיתה/.test(n)) return ` מ${n}`;
+    if (/^[א-ת]{1,2}['׳"״]?[א-ת]?$/.test(n) && n.replace(/['׳"״]/g, '').length <= 2) return ` מכיתה ${n}`;
+    return ` מה${n}`;
+};
+const kidLabel = k => `${k.first_name}${fromClass(k.class_name)}`;
 const teacherOf = k => (k.teacher_name ? `אצל המלמד ${k.teacher_name}` : '');
 
 // ---------- נתונים ----------
