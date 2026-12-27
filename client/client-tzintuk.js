@@ -19,7 +19,7 @@ export const TzintukView = {
         try { d = await get(`/tzintuk${params.meeting ? `?meeting_id=${params.meeting}` : ''}`); }
         catch (e) { el.innerHTML = `<div class="notice warning">${esc(e.message)}</div>`; return; }
 
-        const st = { who: 'some', classes: new Set(d.classes.map(c => c.id)), q: '', off: new Set(), exclude: new Set(d.exclude), caller: d.last_caller };
+        const st = { who: 'some', classes: new Set(d.classes.map(c => c.id)), q: '', off: new Set(), exclude: new Set(d.exclude), caller: d.locked_caller || d.last_caller };
         // כל משפחה: האם יש ילד פתוח (לא קבע ולא דיווח), האם כולם פתוחים
         const fams = d.families.map(f => ({ ...f, open: f.kids.some(k => k.st === 'none'), allOpen: f.kids.every(k => k.st === 'none') }));
 
@@ -39,12 +39,14 @@ export const TzintukView = {
                 <p class="text-muted" style="margin-top:6px">מי שדיווח "לא נוכל להשתתף" נחשב כמי שסיים. מספר ששייך לכמה ילדים מקבל צינתוק אחד.</p>
             </div>
             <div class="card">
-                <div class="field"><span><b>מאיזה זיהוי לשלוח</b> — ההורים יחזרו למספר הזה, ודאו שהוא מוביל לקו של האסיפה</span>
+                ${d.locked_caller ? `<div class="field"><span><b>הצינתוק יוצא מהזיהוי</b></span>
+                    <div style="margin-top:6px"><span class="badge badge-primary" style="font-size:1rem" dir="ltr"><i class="fas fa-lock"></i> ${esc(d.locked_caller)}</span>
+                    <small class="text-muted" style="margin-right:8px">נעול — משנים בהגדרות הטלפון</small></div></div>` : `<div class="field"><span><b>מאיזה זיהוי לשלוח</b> — ההורים יחזרו למספר הזה, ודאו שהוא מוביל לקו של האסיפה</span>
                     ${d.callers.error ? `<div class="notice warning">לא ניתן לטעון את הזיהויים מימות: ${esc(d.callers.error)}</div>` : ''}
                     <div class="chips" id="tzCaller" style="margin-top:6px">${callers.map(c => `<label class="chip ${c.n === st.caller ? 'on' : ''}"><input type="radio" name="cid" value="${esc(c.n)}" ${c.n === st.caller ? 'checked' : ''}><span dir="ltr">${esc(c.n)}</span> <small class="text-muted">${esc(c.label)}</small></label>`).join('')}
                         <label class="chip"><input type="radio" name="cid" value="__other">אחר...</label></div>
                     <input class="input ltr-input" id="tzOther" placeholder="מספר זיהוי מאושר" style="display:none;max-width:220px;margin-top:6px">
-                </div>
+                </div>`}
             </div>
             <div class="card flush">
                 <div class="card-head" style="padding-bottom:10px"><h3 id="tzCount"></h3>
@@ -101,7 +103,7 @@ export const TzintukView = {
             st.caller = i.value === '__other' ? '' : i.value;
             if (i.value === '__other') $('#tzOther', el).focus();
         });
-        $('#tzOther', el).oninput = e => { st.caller = e.target.value.replace(/\D/g, ''); };
+        if ($('#tzOther', el)) $('#tzOther', el).oninput = e => { st.caller = e.target.value.replace(/\D/g, ''); };
         $('#tzQ', el).oninput = e => { st.q = e.target.value.trim(); draw(); };
         $('#tzAll', el).onchange = e => { fams.filter(matches).forEach(f => e.target.checked ? st.off.delete(f.phone) : st.off.add(f.phone)); draw(); };
         $('#tzCopy', el).onclick = () => { const l = targets(); navigator.clipboard.writeText(l.join('\n')).then(() => ok(`הועתקו ${l.length} מספרים`), () => fail(new Error('ההעתקה נכשלה'))); };

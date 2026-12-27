@@ -77,7 +77,7 @@ export async function getTzintuk(env, ctx, url) {
         } catch (e) { callers.error = e.message; }
     }
     return { conn: connStatus(ctx.tenant), meetings, meeting_id: meetingId || null, families, classes, callers,
-        last_caller: s.tz_caller || '', exclude: s.tz_exclude || [], history: (s.tz_history || []).slice(0, 10) };
+        last_caller: s.tz_caller || '', locked_caller: s.tz_caller_locked || '', exclude: s.tz_exclude || [], history: (s.tz_history || []).slice(0, 10) };
 }
 
 export async function setExclude(request, env, ctx) {
@@ -91,9 +91,9 @@ export async function setExclude(request, env, ctx) {
 export async function sendTzintuk(request, env, ctx) {
     const token = needConn(ctx);
     const b = await readJson(request);
-    const caller = String(b.caller || '').replace(/\D/g, '');
-    if (!caller) throw badRequest('יש לבחור מאיזה זיהוי לשלוח את הצינתוק');
     const s = phoneSettings(ctx.tenant);
+    const caller = s.tz_caller_locked || String(b.caller || '').replace(/\D/g, '');   // זיהוי נעול בהגדרות גובר
+    if (!caller) throw badRequest('יש לבחור מאיזה זיהוי לשלוח את הצינתוק');
     const excl = new Set(s.tz_exclude || []);
     const phones = [...new Set((Array.isArray(b.phones) ? b.phones : []).map(p => String(p).replace(/\D/g, '')).filter(p => p.length >= 9 && !excl.has(p)))];
     if (!phones.length) throw badRequest('לא נבחרו מספרים');

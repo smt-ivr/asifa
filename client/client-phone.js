@@ -37,6 +37,9 @@ export const PhoneView = {
                     <label class="field" style="margin-top:14px"><span>מספרי חיוג של המוסד (לא חובה)</span>
                         <input class="input ltr-input" id="pDids" value="${esc(d.dids.join(', '))}" placeholder="0771234567">
                         <small>זיהוי נוסף של המוסד לפי המספר שחייגו אליו</small></label>
+                    <label class="field" style="margin-top:14px"><span>זיהוי קבוע לצינתוק להורים</span>
+                        <input class="input ltr-input" id="pTzCaller" value="${esc(s.tz_caller_locked || '')}" placeholder="048214646">
+                        <small>כל צינתוק להורים יוצא מהמספר הזה (מספר שמוביל לקו של האסיפה). ריק = בוחרים בכל שליחה</small></label>
                     ${d.can_change_manager ? `<div class="field" style="margin-top:14px"><span>מי מנהל את הגדרות הטלפון של המוסד</span>
                         <label class="check"><input type="radio" name="pMgr" value="super" ${d.managed_by !== 'tenant' ? 'checked' : ''}> אני (מנהל המערכת) — המוסד לא רואה את המסך הזה</label>
                         <label class="check"><input type="radio" name="pMgr" value="tenant" ${d.managed_by === 'tenant' ? 'checked' : ''}> המוסד עצמו</label></div>` : ''}
@@ -68,7 +71,7 @@ export const PhoneView = {
 
         $('#pCopy', el).onclick = () => navigator.clipboard.writeText(d.api_url).then(() => ok('הקישור הועתק'));
         $('#pSave', el).onclick = async () => {
-            const body = { dids: $('#pDids', el).value };
+            const body = { dids: $('#pDids', el).value, tz_caller_locked: $('#pTzCaller', el).value };
             $$('[data-flag]', el).forEach(i => { body[i.dataset.flag] = i.checked; });
             $$('[data-text]', el).forEach(i => { body[i.dataset.text] = i.value.trim() || d.defaults[i.dataset.text]; });
             const mgr = $('input[name=pMgr]:checked', el);

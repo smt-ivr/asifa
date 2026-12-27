@@ -68,6 +68,8 @@ export async function updatePhoneSettings(request, env, ctx) {
     const s = { ...cur };
     for (const k of TEXTS) if (body[k] !== undefined) s[k] = str(body[k], 300);
     for (const k of FLAGS) if (body[k] !== undefined) s[k] = !!body[k];
+    // זיהוי קבוע לצינתוק להורים — משנים רק כאן (ריק = בוחרים בכל שליחה)
+    if (body.tz_caller_locked !== undefined) s.tz_caller_locked = String(body.tz_caller_locked || '').replace(/\D/g, '').slice(0, 12);
     const stmts = [env.DB.prepare('UPDATE tenants SET phone_settings = ? WHERE id = ?').bind(JSON.stringify(s), ctx.tenant.id)];
     if (ctx.role === 'super' && (body.managed_by === 'tenant' || body.managed_by === 'super')) {
         stmts.push(env.DB.prepare('UPDATE tenants SET phone_managed_by = ? WHERE id = ?').bind(body.managed_by, ctx.tenant.id));
