@@ -20,6 +20,7 @@
 //
 //  שלבים:  id ת"ז · sv שמירת מספר · ks בחירת ילד · kc מסך ילד · du אורך · aj מיד אחרי האח
 //          tc הפנויה הקרובה / שעה מועדפת · tm הקשת שעה · of הצעת שעה · ab אישור "לא נוכל להגיע" · cx אישור ביטול
+//          aa אישור "לא נוכל להגיע" לכל הילדים
 // ============================================================
 import { getLocalTime } from './time.js';
 import { tables, ensureTenantSchema } from './tenant_schema.js';
@@ -158,10 +159,15 @@ function kidStatus(c, k) {
 const finish = (c, kids) => bye(kids.flatMap(k => kidStatus(c, k)), 'תודה ולהתראות');
 
 // ---------- מסכים ----------
+// "לא נוכל להגיע" לכל הילדים בבת אחת (מקש 0) — כשמותר וכשיש ילד שעוד לא דווח עליו
+const canAbsentAll = (c, kids) => c.settings.allow_absence && kids.length > 1 && kids.some(k => !k.absent);
+
 function kidsMenu(n, c, kids, prefix = []) {
     if (kids.length === 1) return kidScreen(n, c, kids, kids[0], prefix);
-    return ask(n, 'ks', { u: c.u }, [...prefix, ...kids.map((k, i) => `לבחירת ${kidLabel(k)} הקישו ${i + 1}`), 'לשמיעת כל הפגישות ולסיום השיחה הקישו 9'],
-        { allowed: kids.map((_, i) => i + 1).join('') + '9' });
+    const all = canAbsentAll(c, kids);
+    return ask(n, 'ks', { u: c.u }, [...prefix, ...kids.map((k, i) => `לבחירת ${kidLabel(k)} הקישו ${i + 1}`),
+        all ? 'אם לא תוכלו להגיע לאסיפה עם אף אחד מהילדים הקישו 0' : '', 'לשמיעת כל הפגישות ולסיום השיחה הקישו 9'],
+        { allowed: kids.map((_, i) => i + 1).join('') + (all ? '0' : '') + '9' });
 }
 
 // הפעולות האפשריות לילד, לפי מצב ההרשמה וההגדרות
@@ -349,6 +355,10 @@ export async function handleYemot(url, env, pathId) {
 
         case 'ks': {
             if (v === '9') return finish(c, kids);
+            if (v === '0' && canAbsentAll(c, kids)) {
+                return ask(n, 'aa', { u: c.u }, [kids.some(k => k.booking) ? 'שימו לב, כל הפגישות שנקבעו יבוטלו' : '',
+                    'לאישור שלא תוכלו להגיע לאסיפה עם אף אחד מהילדים, והמלמדים ייצרו עמכם קשר, הקישו 1', 'לחזרה הקישו כוכבית'], { allowed: '1*' });
+            }
             const k = kids[(parseInt(v, 10) || 0) - 1];
             if (!k) { await warn(env, c, 'בחירה לא תקינה בבחירת ילד', `הוקש: ${v}`); return kidsMenu(n, c, kids, ['בחירה לא תקינה']); }
             return kidScreen(n, c, kids, k);
@@ -418,6 +428,14 @@ export async function handleYemot(url, env, pathId) {
             if (!starts.length) return kidScreen(n, c, kids, kid, [`אין כרגע שעות פנויות ${teacherOf(kid)}`]);
             const next = starts.find(s => s > step.x);
             return offer(n, c, kid, step.d, next ?? starts[0], next === undefined ? ['אין שעות פנויות מאוחרות יותר, חוזרים לשעה הפנויה הראשונה'] : ['השעה הפנויה הבאה']);
+        }
+
+        case 'aa': {
+            if (v !== '1' || !canAbsentAll(c, kids)) return kidsMenu(n, c, kids);
+            for (const k of kids) if (!k.absent) await markAbsent(env, tenant.id, c.meeting.id, k.id, { phone: c.phone || null, source: 'phone', note: 'כל המשפחה' });
+            await log(env, c, 'absent_all', null, kids.map(k => k.first_name).join(', '));
+            return bye('העדכון נקלט, לא תגיעו לאסיפה עם אף אחד מהילדים, המלמדים ייצרו עמכם קשר',
+                c.phone ? '' : 'שימו לב, המספר שלכם חסוי ולכן נא לפנות גם למזכירות', 'תודה ולהתראות');
         }
 
         case 'ab': {
