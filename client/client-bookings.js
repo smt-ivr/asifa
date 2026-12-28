@@ -22,13 +22,12 @@ function absentDialog(meetingId, students, { studentId = null, onDone }) {
         body: `<form class="form-grid">
             <label class="field full"><span>שם התלמיד או שם האבא</span><input class="input" id="aQ" list="aList" autocomplete="off" placeholder="התחילו להקליד..." value="${pre ? esc(label(pre)) : ''}">
                 <datalist id="aList">${list.map(s => `<option value="${esc(label(s))}"></option>`).join('')}</datalist></label>
-            <label class="check full"><input type="checkbox" id="aPerm"> קבוע — לא משתתף בשום אסיפה (גם באסיפות הבאות)</label>
             <label class="field full"><span>הערה (לא חובה)</span><input class="input" id="aNote" placeholder="למשל: האב התקשר למזכירות"></label></form>`,
         buttons: [{ label: 'הוספה', cls: 'btn-primary', icon: 'fa-check', action: async m => {
             const v = $('#aQ', m).value.trim();
             const st = list.find(s => label(s) === v);
             if (!st) throw new Error('בחרו תלמיד מהרשימה');
-            await post(`/meetings/${meetingId}/absences`, { student_id: st.student_id, note: $('#aNote', m).value, permanent: $('#aPerm', m).checked });
+            await post(`/meetings/${meetingId}/absences`, { student_id: st.student_id, note: $('#aNote', m).value });
             ok('עודכן שלא ישתתף');
             onDone();
         } }, { label: 'ביטול' }]
@@ -105,7 +104,7 @@ export const BookingsView = {
             <div class="card flush"><div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-phone-volume"></i> לא ישתתפו באסיפה — ייצרו קשר עם המלמד אחרי האסיפה</h3>
                 <button class="btn btn-sm btn-primary" id="absAdd"><i class="fas fa-plus"></i> הוספה</button></div>
             ${absents.length ? `<div class="table-container"><table class="modern-table"><thead><tr><th>תלמיד</th><th>כיתה</th><th>טלפון</th><th>מתי</th><th>הערה</th><th>טופל</th><th></th></tr></thead>
-                <tbody>${absents.map(r => `<tr><td><b>${esc(r.first_name)} ${esc(r.last_name)}</b>${r.permanent ? ' <span class="badge badge-warning">קבוע</span>' : ''}${r.father_name ? `<div class="text-muted" style="font-size:12px">אבא: ${esc(r.father_name)}</div>` : ''}</td><td>${esc(r.class_name)}</td><td>${phones(r)}</td>
+                <tbody>${absents.map(r => `<tr><td><b>${esc(r.first_name)} ${esc(r.last_name)}</b>${r.father_name ? `<div class="text-muted" style="font-size:12px">אבא: ${esc(r.father_name)}</div>` : ''}</td><td>${esc(r.class_name)}</td><td>${phones(r)}</td>
                     <td class="num text-muted">${esc(r.absent_at || '')}</td><td class="text-muted">${r.absence_source === 'web' ? '<span class="badge">מזכירות</span> ' : ''}${esc(r.absence_note || '')}</td><td><label class="check"><input type="checkbox" data-handled="${r.student_id}" ${r.handled ? 'checked' : ''}> טופל</label></td>
                     <td><button class="icon-btn" data-unabsent="${r.student_id}" data-name="${esc(r.first_name)}" title="ביטול הדיווח — יחזור לרשימת מי שלא קבע"><i class="fas fa-undo"></i></button></td></tr>`).join('')}</tbody></table></div>` : '<p class="text-muted" style="padding:0 16px 14px">אין עדיין דיווחים</p>'}</div>
             ${[...byClass].filter(([id]) => !classFilter || id === classFilter).map(([id, c]) => {
