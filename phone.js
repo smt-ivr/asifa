@@ -12,7 +12,7 @@ import { readJson, str, int, badRequest, notFound, forbidden, conflict } from '.
 import { requireTenant } from './auth.js';
 import { getLocalTime } from './time.js';
 import { tables } from './tenant_schema.js';
-import { cancelBooking, classSetup, windowEnd, availableStarts, book, blockSlot, unblockSlot, familyOf, familyBusy, hardEnd } from './bookings.js';
+import { cancelBooking, classSetup, windowEnd, availableStarts, book, blockSlot, unblockSlot, familyOf, familyBusy, hardEnd, markAbsent } from './bookings.js';
 import { getConfig } from './settings.js';
 
 export const PHONE_DEFAULTS = {
@@ -137,6 +137,23 @@ export async function updateAbsence(request, env, ctx, meetingId, studentId) {
         .bind(body.handled ? 1 : 0, body.note !== undefined ? str(body.note, 300) : null, meetingId, studentId).run();
     if (!r.meta.changes) throw notFound('לא נמצאה הודעה');
     return { handled: !!body.handled };
+}
+
+// המזכירות מעדכנת באתר שתלמיד לא ישתתף (במקום ההורה בטלפון). פגישה קיימת מתבטלת
+export async function addAbsence(request, env, ctx, meetingId) {
+    requireTenant(ctx);
+    const t = tables(ctx.tenant.id);
+    const b = await readJson(request);
+    const st = await env.DB.prepare(`SELECT s.id FROM ${t.students} s JOIN ${t.meetingClasses} mc ON mc.class_id = s.class_id AND mc.meeting_id = ? WHERE s.id = ?`).bind(meetingId, int(b.student_id)).first();
+    if (!st) throw notFound('התלמיד לא משתתף באסיפה הזו');
+    await markAbsent(env, ctx.tenant.id, meetingId, st.id, { source: 'web', note: str(b.note, 300) || null });
+    return { ok: true };
+}
+
+export async function removeAbsence(env, ctx, meetingId, studentId) {
+    requireTenant(ctx);
+    await env.DB.prepare(`DELETE FROM ${tables(ctx.tenant.id).absences} WHERE meeting_id = ? AND student_id = ?`).bind(meetingId, studentId).run();
+    return { ok: true };
 }
 
 export async function callLog(env, ctx) {

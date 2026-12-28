@@ -45,7 +45,7 @@ import { listStudents, createStudent, updateStudent, deleteStudent, deleteStuden
 import { listMeetings, createMeeting, meetingDetails, updateMeeting, deleteMeeting } from './meetings.js';
 import { listRules, addRule, deleteRule } from './rules.js';
 import { dashboard } from './dashboard.js';
-import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, updateAbsence, callLog, addBlock, removeBlock, freeTimes, adminBook } from './phone.js';
+import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, updateAbsence, addAbsence, removeAbsence, callLog, addBlock, removeBlock, freeTimes, adminBook } from './phone.js';
 import { handleYemot, findTenant } from './yemot.js';
 import { getConn, setConn, clearConn } from './yemot_conn.js';
 import { getTzintuk, setExclude, sendTzintuk } from './tzintuk.js';
@@ -148,6 +148,8 @@ const ROUTES = [
     ['GET', /^\/meetings\/(\d+)\/free$/, (r, e, c, p, u) => freeTimes(e, c, +p[1], u)],
     ['POST', /^\/meetings\/(\d+)\/blocks$/, (r, e, c, p) => addBlock(r, e, c, +p[1])],
     ['DELETE', /^\/meetings\/(\d+)\/blocks$/, (r, e, c, p) => removeBlock(r, e, c, +p[1])],
+    ['POST', /^\/meetings\/(\d+)\/absences$/, (r, e, c, p) => addAbsence(r, e, c, +p[1])],
+    ['DELETE', /^\/meetings\/(\d+)\/absences\/(\d+)$/, (r, e, c, p) => removeAbsence(e, c, +p[1], +p[2])],
     ['PUT', /^\/meetings\/(\d+)\/absences\/(\d+)$/, (r, e, c, p) => updateAbsence(r, e, c, +p[1], +p[2])],
 
     ['GET', /^\/phone-settings$/, (r, e, c) => getPhoneSettings(e, c)],
