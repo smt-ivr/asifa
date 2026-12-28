@@ -214,8 +214,11 @@ export async function render() {
     $$('.menu-item[data-page]').forEach(a => a.classList.toggle('active', a.dataset.page === page));
     $('#pageTitle').textContent = def.title;
     document.title = `${def.title} · אסיפת הורים`;
-    const el = $('#view');
+    // כל מעבר מקבל עוטף חדש: מסך שעוד נטען ברקע ומסיים אחרי שעברו למסך אחר — כותב לעוטף שכבר לא מוצג
+    const host = $('#view');
+    const el = document.createElement('div');
     el.innerHTML = loading();
+    host.replaceChildren(el);
     try {
         await def.view.render(el, params);
     } catch (e) {

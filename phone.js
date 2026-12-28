@@ -110,16 +110,18 @@ export async function meetingBookings(env, ctx, meetingId) {
     const totals = { students: rows.length, booked: rows.filter(r => r.status === 'booked').length, absent: rows.filter(r => r.status === 'absent').length };
     totals.missing = totals.students - totals.booked - totals.absent;
     // לכל כיתה: שעות, הזמן הפתוח כרגע (לפי הביקוש) ושעות שנחסמו ע"י מנהל
-    const meeting = await env.DB.prepare(`SELECT * FROM ${t.meetings} WHERE id = ?`).bind(meetingId).first();
-    const { results: mcs } = await env.DB.prepare(`SELECT class_id FROM ${t.meetingClasses} WHERE meeting_id = ?`).bind(meetingId).all();
-    const { results: blocked } = await env.DB.prepare(`SELECT class_id, slot_min FROM ${t.slots} WHERE meeting_id = ? AND booking_id = 0 ORDER BY slot_min`).bind(meetingId).all();
+    const [meeting, { results: mcs }, { results: blocked }] = await Promise.all([
+        env.DB.prepare(`SELECT * FROM ${t.meetings} WHERE id = ?`).bind(meetingId).first(),
+        env.DB.prepare(`SELECT class_id FROM ${t.meetingClasses} WHERE meeting_id = ?`).bind(meetingId).all(),
+        env.DB.prepare(`SELECT class_id, slot_min FROM ${t.slots} WHERE meeting_id = ? AND booking_id = 0 ORDER BY slot_min`).bind(meetingId).all()]);
     const classes = {};
-    for (const { class_id } of mcs) {
+    // כל הכיתות במקביל (במקום אחת אחרי השנייה) — הטעינה מהירה יותר
+    await Promise.all(mcs.map(async ({ class_id }) => {
         const setup = await classSetup(env, ctx.tenant.id, meetingId, class_id);
         const open = await windowEnd(env, ctx.tenant.id, meeting, setup);
         classes[class_id] = { start: hhmm(setup.start), end: hhmm(setup.end), overflow: setup.overflow ? hhmm(setup.overflow) : null, open_until: hhmm(open), step: setup.step, durations: setup.durations,
             blocked: blocked.filter(b => b.class_id === class_id).map(b => hhmm(b.slot_min)) };
-    }
+    }));
     return { rows, totals, classes, capacity_mode: meeting.capacity_mode, phone_status: meeting.phone_status };
 }
 

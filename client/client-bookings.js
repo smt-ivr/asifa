@@ -10,6 +10,20 @@ import { hebrewDate } from './client-hebdate.js';
 const SOURCE = { phone: 'טלפון', web: 'מזכירות', auto: 'אוטומטי' };
 const STATUS = { closed: ['סגורה בטלפון', ''], open: ['פתוחה להרשמה בטלפון', 'badge-success'], locked: ['ההרשמה נסגרה (שמיעה בלבד)', 'badge-warning'] };
 let timer = null;
+// מצב הסינון נשמר בין רענונים (המסך מתרענן לבד כל 20 שניות)
+const ui = { meeting: null, classes: null, status: 'all', q: '', view: 'classes', breakdown: true };
+const STAT = { booked: ['קבעו', 'badge-success'], missing: ['לא קבעו', 'badge-warning'], absent: ['לא ישתתפו', 'badge-primary'] };
+const norm = x => String(x || '').replace(/["'׳״\-\s]/g, '');
+
+// הורדה לאקסל (CSV בעברית שנפתח ישר באקסל)
+function downloadCsv(file, rows) {
+    const csv = '\ufeff' + rows.map(r => r.map(c => `"${String(c == null ? '' : c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = file;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
 
 // "לא ישתתף" מהאתר — המזכירות מעדכנת בשם ההורה
 function absentDialog(meetingId, students, { studentId = null, onDone }) {
@@ -66,19 +80,36 @@ function bookDialog(meetingId, students, { studentId = null, onDone }) {
 }
 
 export const BookingsView = {
-    async render(el, params) {
+    async render(el, params, cached = null) {
         clearInterval(timer);
-        const meetings = await get('/meetings');
+        const meetings = cached ? cached.meetings : await get('/meetings');
         if (!meetings.length) { el.innerHTML = `<div class="card">${emptyState('fa-calendar-plus', 'אין אסיפות', '', '<a class="btn btn-primary" href="#meetings?new=1">אסיפה חדשה</a>')}</div>`; return; }
         const m = meetings.find(x => x.id === +params.meeting) || meetings.find(x => x.phone_status !== 'closed') || meetings[0];
-        const data = await get(`/meetings/${m.id}/bookings`);
+        const data = cached && cached.m === m.id ? cached.data : await get(`/meetings/${m.id}/bookings`);
         const byClass = new Map();
         for (const r of data.rows) {
             if (!byClass.has(r.class_id)) byClass.set(r.class_id, { name: r.class_name, teacher: r.teacher_name, rows: [] });
             byClass.get(r.class_id).rows.push(r);
         }
-        const classFilter = params.class ? +params.class : null;
-        const absents = data.rows.filter(r => r.status === 'absent' && (!classFilter || r.class_id === classFilter));
+        if (ui.meeting !== m.id) Object.assign(ui, { meeting: m.id, classes: null, status: 'all', q: '' });
+        if (params.class) ui.classes = new Set([+params.class]);
+        const clsOn = id => !ui.classes || ui.classes.has(id);
+        const qOk = r => !ui.q || norm(`${r.first_name} ${r.last_name} ${r.father_name || ''} ${r.phones.join(' ')} ${r.absence_phone || ''}`).includes(norm(ui.q));
+        const pass = r => clsOn(r.class_id) && (ui.status === 'all' || r.status === ui.status) && qOk(r);
+        const shown = data.rows.filter(pass);
+        const absents = shown.filter(r => r.status === 'absent');
+        const filtered = !!ui.classes || ui.status !== 'all' || !!ui.q;
+        // פילוח לפי כיתה (לפי הכיתות שנבחרו)
+        const brk = [...byClass].filter(([id]) => clsOn(id)).map(([id, c]) => {
+            const n = s => c.rows.filter(r => r.status === s).length;
+            const info = data.classes[id] || {};
+            const last = Math.max(0, ...c.rows.filter(r => r.status === 'booked').map(r => r.start_min + r.duration));
+            return { id, name: c.name, teacher: c.teacher, total: c.rows.length, booked: n('booked'), missing: n('missing'), absent: n('absent'), last, info };
+        });
+        const hh = x => `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
+        const bookedRows = data.rows.filter(r => r.status === 'booked' && clsOn(r.class_id));
+        const durs = [...new Set(bookedRows.map(r => r.duration))].sort((a, b) => a - b);
+        const srcs = [...new Set(bookedRows.map(r => r.source))];
         const st = STATUS[m.phone_status] || STATUS.closed;
         const phones = r => (r.status === 'absent' && r.absence_phone ? [r.absence_phone] : r.phones).map(p => `<span class="ltr">${phoneFmt(p)}</span>`).join('<br>');
         const reload = () => BookingsView.render(el, params);
@@ -89,7 +120,7 @@ export const BookingsView = {
                     · ${data.capacity_mode === 'all' ? 'כל השעות פתוחות' : 'זמן פתוח לפי הביקוש'} · <span class="text-muted" id="bUpdated"></span></p></div>
                 <div class="toolbar">
                     <select class="input" id="bMeeting" style="width:auto">${meetings.map(x => `<option value="${x.id}" ${x.id === m.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-                    <select class="input" id="bClass" style="width:auto"><option value="">כל הכיתות</option>${[...byClass].map(([id, c]) => `<option value="${id}" ${classFilter === id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+                    <button class="btn btn-outline" id="bExport" title="הורדה לאקסל — לפי הסינון"><i class="fas fa-file-excel"></i> הורדה לאקסל</button>
                     <button class="btn btn-outline" id="bRefresh"><i class="fas fa-sync"></i> רענון</button>
                     <a class="btn btn-outline" href="#meetings?id=${m.id}"><i class="fas fa-cog"></i> הגדרות האסיפה</a>
                 </div>
@@ -100,22 +131,46 @@ export const BookingsView = {
                 <div class="stat-card"><div class="stat-ico amber"><i class="fas fa-hourglass-half"></i></div><div><div class="stat-label">עדיין לא קבעו</div><div class="stat-value num">${data.totals.missing}</div></div></div>
                 <div class="stat-card"><div class="stat-ico violet"><i class="fas fa-phone-volume"></i></div><div><div class="stat-label">לא ישתתפו — ייצרו קשר עם המלמד</div><div class="stat-value num">${data.totals.absent}</div></div></div>
             </div>
-            <div class="card flush"><div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-phone-volume"></i> לא ישתתפו באסיפה — ייצרו קשר עם המלמד אחרי האסיפה</h3>
+            <div class="card" style="padding:12px 16px">
+                <div class="toolbar" style="justify-content:space-between;gap:10px">
+                    <div class="chips" id="bStatus">${[['all', 'הכול', data.rows.length], ['booked', 'קבעו', data.totals.booked], ['missing', 'לא קבעו', data.totals.missing], ['absent', 'לא ישתתפו', data.totals.absent]].map(([v, t, n]) => `<label class="chip ${ui.status === v ? 'on' : ''}"><input type="radio" name="bst" value="${v}">${t} <small class="text-muted">${n}</small></label>`).join('')}</div>
+                    <div class="toolbar"><input class="input" id="bQ" placeholder="חיפוש: תלמיד, אבא או טלפון" value="${esc(ui.q)}" style="width:230px">
+                        <div class="chips"><label class="chip ${ui.view === 'classes' ? 'on' : ''}"><input type="radio" name="bview" value="classes"><i class="fas fa-th-large"></i> לפי כיתות</label><label class="chip ${ui.view === 'table' ? 'on' : ''}"><input type="radio" name="bview" value="table"><i class="fas fa-list"></i> טבלה אחת</label></div></div>
+                </div>
+                <div class="chips" id="bCls" style="margin-top:10px"><label class="chip ${!ui.classes ? 'on' : ''}"><input type="checkbox" value="all">כל הכיתות</label>${[...byClass].map(([id, c]) => `<label class="chip ${ui.classes && ui.classes.has(id) ? 'on' : ''}" title="${esc(c.teacher || '')}"><input type="checkbox" value="${id}">${esc(c.name)}</label>`).join('')}</div>
+                ${filtered ? `<div class="text-muted" style="margin-top:8px">מוצגים ${shown.length} מתוך ${data.rows.length} תלמידים · <a href="#" id="bClear">ניקוי הסינון</a></div>` : ''}
+            </div>
+            <div class="card flush"><div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-chart-bar"></i> פילוח לפי כיתות</h3>
+                <div class="toolbar">${durs.map(d => `<span class="badge">${d} דק׳: ${bookedRows.filter(r => r.duration === d).length}</span>`).join('')}${srcs.map(x => `<span class="badge">${SOURCE[x] || esc(x)}: ${bookedRows.filter(r => r.source === x).length}</span>`).join('')}
+                    <button class="btn btn-sm btn-outline" id="bBrk">${ui.breakdown ? 'הסתרה' : 'הצגה'}</button></div></div>
+                ${ui.breakdown ? `<div class="table-container"><table class="modern-table"><thead><tr><th>כיתה</th><th>מלמד</th><th>תלמידים</th><th>קבעו</th><th>לא קבעו</th><th>לא ישתתפו</th><th style="width:200px">התקדמות</th><th>פגישה אחרונה עד</th><th>פתוח בטלפון עד</th></tr></thead>
+                <tbody>${brk.map(b => { const pct = b.total ? Math.round((b.booked + b.absent) * 100 / b.total) : 0; return `<tr data-brk="${b.id}" style="cursor:pointer" title="הצגת הכיתה בלבד"><td><b>${esc(b.name)}</b></td><td class="text-muted">${esc(b.teacher || '')}</td><td class="num">${b.total}</td><td class="num">${b.booked}</td><td class="num">${b.missing ? `<b>${b.missing}</b>` : 0}</td><td class="num">${b.absent}</td>
+                    <td><div style="display:flex;align-items:center;gap:6px"><div style="flex:1;height:8px;border-radius:9px;background:#eef2f7;overflow:hidden"><div style="width:${pct}%;height:100%;background:${pct === 100 ? '#16a34a' : 'var(--primary-color)'}"></div></div><small class="num">${pct}%</small></div></td>
+                    <td class="num">${b.last ? hh(b.last) : '—'}</td><td class="num">${esc(b.info.open_until || '')}${b.info.end && b.info.open_until !== b.info.end ? ` <small class="text-muted">/ ${esc(b.info.end)}</small>` : ''}</td></tr>`; }).join('')}
+                ${brk.length > 1 ? `<tr style="font-weight:700;background:#f8fafc"><td>סה״כ</td><td></td>${['total', 'booked', 'missing', 'absent'].map(k => `<td class="num">${brk.reduce((a, b) => a + b[k], 0)}</td>`).join('')}<td></td><td></td><td></td></tr>` : ''}</tbody></table></div>` : ''}
+            </div>
+            ${ui.view === 'table' ? `<div class="card flush"><div class="card-head"><h3><i class="fas fa-list"></i> כל התלמידים (${shown.length})</h3></div>
+                <div class="table-container"><table class="modern-table"><thead><tr><th>כיתה</th><th>תלמיד</th><th>שם האב</th><th>מצב</th><th>שעה</th><th>טלפונים</th><th>נקבע דרך</th></tr></thead>
+                <tbody>${[...shown].sort((a, b) => (a.start_min ?? 99999) - (b.start_min ?? 99999)).map(r => `<tr><td>${esc(r.class_name)}</td><td><b>${esc(r.first_name)} ${esc(r.last_name)}</b></td><td>${esc(r.father_name || '')}</td>
+                    <td><span class="badge ${STAT[r.status][1]}">${STAT[r.status][0]}</span></td><td class="num">${r.time ? `<b>${r.time}</b>–${r.end_time}` : ''}</td><td>${phones(r)}</td><td>${r.source ? `<span class="badge">${SOURCE[r.source] || esc(r.source)}</span>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="text-muted" style="text-align:center;padding:20px">אין תלמידים שמתאימים לסינון</td></tr>'}</tbody></table></div></div>` : ''}
+            ${ui.view === 'classes' && (ui.status === 'all' || ui.status === 'absent') ? `<div class="card flush"><div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-phone-volume"></i> לא ישתתפו באסיפה — ייצרו קשר עם המלמד אחרי האסיפה</h3>
                 <button class="btn btn-sm btn-primary" id="absAdd"><i class="fas fa-plus"></i> הוספה</button></div>
             ${absents.length ? `<div class="table-container"><table class="modern-table"><thead><tr><th>תלמיד</th><th>כיתה</th><th>טלפון</th><th>מתי</th><th>הערה</th><th>טופל</th><th></th></tr></thead>
                 <tbody>${absents.map(r => `<tr><td><b>${esc(r.first_name)} ${esc(r.last_name)}</b>${r.father_name ? `<div class="text-muted" style="font-size:12px">אבא: ${esc(r.father_name)}</div>` : ''}</td><td>${esc(r.class_name)}</td><td>${phones(r)}</td>
                     <td class="num text-muted">${esc(r.absent_at || '')}</td><td class="text-muted">${r.absence_source === 'web' ? '<span class="badge">מזכירות</span> ' : ''}${esc(r.absence_note || '')}</td><td><label class="check"><input type="checkbox" data-handled="${r.student_id}" ${r.handled ? 'checked' : ''}> טופל</label></td>
-                    <td><button class="icon-btn" data-unabsent="${r.student_id}" data-name="${esc(r.first_name)}" title="ביטול הדיווח — יחזור לרשימת מי שלא קבע"><i class="fas fa-undo"></i></button></td></tr>`).join('')}</tbody></table></div>` : '<p class="text-muted" style="padding:0 16px 14px">אין עדיין דיווחים</p>'}</div>
-            ${[...byClass].filter(([id]) => !classFilter || id === classFilter).map(([id, c]) => {
+                    <td><button class="icon-btn" data-unabsent="${r.student_id}" data-name="${esc(r.first_name)}" title="ביטול הדיווח — יחזור לרשימת מי שלא קבע"><i class="fas fa-undo"></i></button></td></tr>`).join('')}</tbody></table></div>` : '<p class="text-muted" style="padding:0 16px 14px">אין דיווחים</p>'}</div>` : ''}
+            ${ui.view !== 'classes' || ui.status === 'absent' ? '' : [...byClass].filter(([id]) => clsOn(id)).map(([id, c]) => {
                 const info = data.classes[id] || {};
-                const booked = c.rows.filter(r => r.status === 'booked'), missing = c.rows.filter(r => r.status === 'missing');
+                const rows = c.rows.filter(pass);
+                if (filtered && !rows.length) return '';
+                const booked = rows.filter(r => r.status === 'booked'), missing = rows.filter(r => r.status === 'missing');
                 return `<div class="card flush" data-class="${id}">
                     <div class="card-head" style="padding-bottom:10px">
                         <h3><i class="fas fa-chalkboard-teacher"></i> ${esc(c.name)}${c.teacher ? ` <span class="text-muted" style="font-weight:400">· ${esc(c.teacher)}</span>` : ''}</h3>
                         <div class="toolbar">
                             <span class="badge" title="שעות הכיתה">${info.start || ''}–${info.end || ''}</span>${info.overflow ? `<span class="badge" title="נפתח רק כשהכול מלא">הרחבה עד ${info.overflow}</span>` : ''}
                             <span class="badge badge-primary" title="עד מתי אפשר לקבוע כרגע בטלפון">פתוח בטלפון עד ${info.open_until || ''}</span>
-                            <span class="text-muted">${booked.length} קבעו · ${missing.length} לא קבעו</span>
+                            <span class="text-muted">${c.rows.filter(r => r.status === 'booked').length} קבעו · ${c.rows.filter(r => r.status === 'missing').length} לא קבעו</span>
                             <button class="btn btn-sm btn-secondary" data-book-class="${id}"><i class="fas fa-plus"></i> קביעה</button>
                             <button class="btn btn-sm btn-outline" data-block-class="${id}"><i class="fas fa-ban"></i> חסימת שעה</button>
                         </div></div>
@@ -133,7 +188,28 @@ export const BookingsView = {
 
         $('#bUpdated', el).textContent = `עודכן ${new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
         $('#bMeeting', el).onchange = e => go('bookings', { meeting: e.target.value });
-        $('#bClass', el).onchange = e => go('bookings', e.target.value ? { meeting: m.id, class: e.target.value } : { meeting: m.id });
+        const redraw = () => { if (params.class) { delete params.class; go('bookings', { meeting: m.id }); } else BookingsView.render(el, params, { meetings, m: m.id, data }); };
+        $$('#bStatus input', el).forEach(i => i.onchange = () => { ui.status = i.value; redraw(); });
+        $$('[name=bview]', el).forEach(i => i.onchange = () => { ui.view = i.value; redraw(); });
+        $$('#bCls input', el).forEach(i => i.onchange = () => {
+            if (i.value === 'all') ui.classes = null;
+            else { const id = +i.value; const set = new Set(ui.classes || []); set.has(id) ? set.delete(id) : set.add(id); ui.classes = set.size ? set : null; }
+            redraw();
+        });
+        $$('[data-brk]', el).forEach(tr => tr.onclick = () => { ui.classes = new Set([+tr.dataset.brk]); redraw(); });
+        $('#bBrk', el).onclick = () => { ui.breakdown = !ui.breakdown; redraw(); };
+        const clr = $('#bClear', el);
+        if (clr) clr.onclick = e => { e.preventDefault(); Object.assign(ui, { classes: null, status: 'all', q: '' }); redraw(); };
+        let qt = null;
+        $('#bQ', el).oninput = e => { clearTimeout(qt); qt = setTimeout(() => { ui.q = e.target.value.trim(); redraw(); }, 350); };
+        if (ui.q) { const q = $('#bQ', el); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+        $('#bExport', el).onclick = () => {
+            const rows = [...shown].sort((a, b) => a.class_name.localeCompare(b.class_name, 'he') || (a.start_min ?? 99999) - (b.start_min ?? 99999));
+            downloadCsv(`פגישות - ${m.name}.csv`, [['כיתה', 'מלמד', 'שעה', 'עד', 'אורך (דק׳)', 'תלמיד', 'שם האב', 'מצב', 'טלפונים', 'נקבע דרך', 'הערה'],
+                ...rows.map(r => [r.class_name, r.teacher_name || '', r.time || '', r.end_time || '', r.duration || '', `${r.first_name} ${r.last_name}`, r.father_name || '', STAT[r.status][0],
+                    (r.phones || []).join(' / '), r.source ? (SOURCE[r.source] || r.source) : '', r.absence_note || ''])]);
+            ok(`הורדו ${rows.length} שורות`);
+        };
         $('#bRefresh', el).onclick = reload;
         $$('[data-handled]', el).forEach(cb => cb.onchange = async () => {
             try { await put(`/meetings/${m.id}/absences/${cb.dataset.handled}`, { handled: cb.checked }); ok('עודכן'); } catch (e) { cb.checked = !cb.checked; fail(e); }
@@ -174,7 +250,7 @@ export const BookingsView = {
         // רענון אוטומטי כל 20 שניות כל עוד המסך פתוח ואין חלון פתוח
         timer = setInterval(() => {
             if (!el.isConnected || !location.hash.startsWith('#bookings')) return clearInterval(timer);
-            if (!document.querySelector('.modal')) reload();
+            if (!document.querySelector('.modal') && document.activeElement !== $('#bQ', el)) reload();
         }, 20000);
     }
 };
