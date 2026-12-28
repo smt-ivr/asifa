@@ -8,6 +8,7 @@
 //                                  classes מחליף את רשימת הכיתות המשתתפות
 //  DELETE /meetings/:id
 // ============================================================
+import { applyPermanent } from './phone.js';
 import { readJson, str, int, badRequest, notFound, conflict } from './http.js';
 import { requireTenant } from './auth.js';
 import { getLocalTime, validDate, validTime, toMinutes } from './time.js';
@@ -128,6 +129,7 @@ export async function updateMeeting(request, env, ctx, id) {
         if (dropped) throw conflict(`אי אפשר להוציא מהאסיפה את ${names.get(dropped.class_id) || 'הכיתה'} — כבר נקבעו בה תורים`);
     }
     await env.DB.batch(stmts);
+    await applyPermanent(env, ctx.tenant, id);   // תלמידים שלא משתתפים אף פעם
     return meetingDetails(env, ctx, id);
 }
 

@@ -95,16 +95,18 @@ export async function meetingBookings(env, ctx, meetingId) {
     requireTenant(ctx);
     const t = tables(ctx.tenant.id);
     if (!await env.DB.prepare(`SELECT id FROM ${t.meetings} WHERE id = ?`).bind(meetingId).first()) throw notFound('האסיפה לא נמצאה');
+    await applyPermanent(env, ctx.tenant, meetingId);
+    const perm = new Set(permOf(ctx.tenant).map(p => p.id));
     const { results } = await env.DB.prepare(`SELECT s.id student_id, s.first_name, s.last_name, s.father_name, c.id class_id, c.name class_name, c.teacher_name,
             b.start_min, b.duration, b.source, b.phone booked_phone, b.updated_at booked_at,
-            a.id absence_id, a.handled, a.phone absence_phone, a.created_at absent_at,
+            a.id absence_id, a.handled, a.phone absence_phone, a.created_at absent_at, a.note absence_note, a.source absence_source,
             (SELECT group_concat(phone, ',') FROM ${t.phones} p WHERE p.student_id = s.id) phones
         FROM ${t.meetingClasses} mc JOIN ${t.classes} c ON c.id = mc.class_id
         JOIN ${t.students} s ON s.class_id = c.id
         LEFT JOIN ${t.bookings} b ON b.meeting_id = mc.meeting_id AND b.student_id = s.id
         LEFT JOIN ${t.absences} a ON a.meeting_id = mc.meeting_id AND a.student_id = s.id
         WHERE mc.meeting_id = ? ORDER BY c.sort_order, c.name, COALESCE(b.start_min, 99999), s.last_name, s.first_name`).bind(meetingId).all();
-    const rows = results.map(r => ({ ...r, phones: r.phones ? r.phones.split(',') : [], handled: !!r.handled,
+    const rows = results.map(r => ({ ...r, phones: r.phones ? r.phones.split(',') : [], handled: !!r.handled, permanent: perm.has(r.student_id),
         status: r.start_min !== null ? 'booked' : r.absence_id ? 'absent' : 'missing',
         time: r.start_min !== null ? hhmm(r.start_min) : null, end_time: r.start_min !== null ? hhmm(r.start_min + r.duration) : null }));
     const totals = { students: rows.length, booked: rows.filter(r => r.status === 'booked').length, absent: rows.filter(r => r.status === 'absent').length };
@@ -140,19 +142,51 @@ export async function updateAbsence(request, env, ctx, meetingId, studentId) {
 }
 
 // המזכירות מעדכנת באתר שתלמיד לא ישתתף (במקום ההורה בטלפון). פגישה קיימת מתבטלת
+// "קבוע" = לא משתתף בשום אסיפה. נשמר בהגדרות המוסד (perm_absent) ונרשם לכל אסיפה (גם חדשה)
+const permOf = tenant => { try { return JSON.parse(tenant.phone_settings || '{}').perm_absent || []; } catch (e) { return []; } };
+async function savePerm(env, ctx, list) {
+    let s = {};
+    try { s = JSON.parse(ctx.tenant.phone_settings || '{}'); } catch (e) { /* ignore */ }
+    s.perm_absent = list;
+    await env.DB.prepare('UPDATE tenants SET phone_settings = ? WHERE id = ?').bind(JSON.stringify(s), ctx.tenant.id).run();
+    ctx.tenant = { ...ctx.tenant, phone_settings: JSON.stringify(s) };
+}
+
+// רושם את הקבועים כ"לא ישתתף" באסיפה (רק מי שבכיתה שבאסיפה, בלי פגישה ובלי דיווח קיים)
+export async function applyPermanent(env, tenant, meetingId) {
+    const perm = permOf(tenant);
+    if (!perm.length) return;
+    const t = tables(tenant.id);
+    for (const p of perm) {
+        await env.DB.prepare(`INSERT INTO ${t.absences} (meeting_id, student_id, phone, source, note, created_at)
+            SELECT ?1, s.id, NULL, 'web', ?3, ?4 FROM ${t.students} s JOIN ${t.meetingClasses} mc ON mc.class_id = s.class_id AND mc.meeting_id = ?1
+            WHERE s.id = ?2 AND NOT EXISTS (SELECT 1 FROM ${t.bookings} b WHERE b.meeting_id = ?1 AND b.student_id = s.id)
+            ON CONFLICT (meeting_id, student_id) DO NOTHING`).bind(meetingId, p.id, p.note ? `קבוע · ${p.note}` : 'קבוע', getLocalTime()).run();
+    }
+}
+
 export async function addAbsence(request, env, ctx, meetingId) {
     requireTenant(ctx);
     const t = tables(ctx.tenant.id);
     const b = await readJson(request);
     const st = await env.DB.prepare(`SELECT s.id FROM ${t.students} s JOIN ${t.meetingClasses} mc ON mc.class_id = s.class_id AND mc.meeting_id = ? WHERE s.id = ?`).bind(meetingId, int(b.student_id)).first();
     if (!st) throw notFound('התלמיד לא משתתף באסיפה הזו');
-    await markAbsent(env, ctx.tenant.id, meetingId, st.id, { source: 'web', note: str(b.note, 300) || null });
+    const note = str(b.note, 300) || null;
+    await markAbsent(env, ctx.tenant.id, meetingId, st.id, { source: 'web', note: b.permanent ? (note ? `קבוע · ${note}` : 'קבוע') : note });
+    if (b.permanent) {
+        await savePerm(env, ctx, [...permOf(ctx.tenant).filter(p => p.id !== st.id), { id: st.id, note }]);
+        const { results } = await env.DB.prepare(`SELECT id FROM ${t.meetings} WHERE id != ?`).bind(meetingId).all();
+        for (const m of results) await applyPermanent(env, ctx.tenant, m.id);
+    }
     return { ok: true };
 }
 
 export async function removeAbsence(env, ctx, meetingId, studentId) {
     requireTenant(ctx);
     await env.DB.prepare(`DELETE FROM ${tables(ctx.tenant.id).absences} WHERE meeting_id = ? AND student_id = ?`).bind(meetingId, studentId).run();
+    // ביטול של קבוע — מוציא אותו מהקבועים (באסיפות האחרות הדיווח נשאר עד שמבטלים גם שם)
+    const perm = permOf(ctx.tenant);
+    if (perm.some(p => p.id === studentId)) await savePerm(env, ctx, perm.filter(p => p.id !== studentId));
     return { ok: true };
 }
 

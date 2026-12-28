@@ -14,14 +14,21 @@ let timer = null;
 // "לא ישתתף" מהאתר — המזכירות מעדכנת בשם ההורה
 function absentDialog(meetingId, students, { studentId = null, onDone }) {
     const list = students.filter(s => s.status !== 'absent');
-    if (!list.length) return fail(new Error('כל התלמידים בכיתה כבר דווחו'));
+    if (!list.length) return fail(new Error('כל התלמידים כבר דווחו'));
+    const label = s => `${s.first_name} ${s.last_name}${s.father_name ? ` · אבא: ${s.father_name}` : ''} · ${s.class_name}${s.time ? ` · פגישה ב־${s.time} תבוטל` : ''}`;
+    const pre = list.find(s => s.student_id === studentId);
     modal({
-        title: 'עדכון: לא ישתתף באסיפה', icon: 'fa-user-slash',
+        title: 'הוספה: לא ישתתף באסיפה', icon: 'fa-user-slash',
         body: `<form class="form-grid">
-            <label class="field full"><span>תלמיד</span><select class="input" id="aStudent">${list.map(s => `<option value="${s.student_id}" ${s.student_id === studentId ? 'selected' : ''}>${esc(`${s.first_name} ${s.last_name}`)}${s.time ? ` (פגישה ב־${s.time} — תבוטל)` : ''}</option>`).join('')}</select></label>
+            <label class="field full"><span>שם התלמיד או שם האבא</span><input class="input" id="aQ" list="aList" autocomplete="off" placeholder="התחילו להקליד..." value="${pre ? esc(label(pre)) : ''}">
+                <datalist id="aList">${list.map(s => `<option value="${esc(label(s))}"></option>`).join('')}</datalist></label>
+            <label class="check full"><input type="checkbox" id="aPerm"> קבוע — לא משתתף בשום אסיפה (גם באסיפות הבאות)</label>
             <label class="field full"><span>הערה (לא חובה)</span><input class="input" id="aNote" placeholder="למשל: האב התקשר למזכירות"></label></form>`,
-        buttons: [{ label: 'עדכון', cls: 'btn-primary', icon: 'fa-check', action: async m => {
-            await post(`/meetings/${meetingId}/absences`, { student_id: +$('#aStudent', m).value, note: $('#aNote', m).value });
+        buttons: [{ label: 'הוספה', cls: 'btn-primary', icon: 'fa-check', action: async m => {
+            const v = $('#aQ', m).value.trim();
+            const st = list.find(s => label(s) === v);
+            if (!st) throw new Error('בחרו תלמיד מהרשימה');
+            await post(`/meetings/${meetingId}/absences`, { student_id: st.student_id, note: $('#aNote', m).value, permanent: $('#aPerm', m).checked });
             ok('עודכן שלא ישתתף');
             onDone();
         } }, { label: 'ביטול' }]
@@ -95,11 +102,12 @@ export const BookingsView = {
                 <div class="stat-card"><div class="stat-ico amber"><i class="fas fa-hourglass-half"></i></div><div><div class="stat-label">עדיין לא קבעו</div><div class="stat-value num">${data.totals.missing}</div></div></div>
                 <div class="stat-card"><div class="stat-ico violet"><i class="fas fa-phone-volume"></i></div><div><div class="stat-label">לא ישתתפו — ייצרו קשר עם המלמד</div><div class="stat-value num">${data.totals.absent}</div></div></div>
             </div>
-            ${absents.length ? `<div class="card flush"><div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-phone-volume"></i> לא ישתתפו באסיפה — ייצרו קשר עם המלמד אחרי האסיפה</h3></div>
-                <div class="table-container"><table class="modern-table"><thead><tr><th>תלמיד</th><th>כיתה</th><th>טלפון</th><th>מתי</th><th>טופל</th><th></th></tr></thead>
-                <tbody>${absents.map(r => `<tr><td><b>${esc(r.first_name)} ${esc(r.last_name)}</b></td><td>${esc(r.class_name)}</td><td>${phones(r)}</td>
-                    <td class="num text-muted">${esc(r.absent_at || '')}</td><td><label class="check"><input type="checkbox" data-handled="${r.student_id}" ${r.handled ? 'checked' : ''}> טופל</label></td>
-                    <td><button class="icon-btn" data-unabsent="${r.student_id}" data-name="${esc(r.first_name)}" title="ביטול הדיווח — יחזור לרשימת מי שלא קבע"><i class="fas fa-undo"></i></button></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+            <div class="card flush"><div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-phone-volume"></i> לא ישתתפו באסיפה — ייצרו קשר עם המלמד אחרי האסיפה</h3>
+                <button class="btn btn-sm btn-primary" id="absAdd"><i class="fas fa-plus"></i> הוספה</button></div>
+            ${absents.length ? `<div class="table-container"><table class="modern-table"><thead><tr><th>תלמיד</th><th>כיתה</th><th>טלפון</th><th>מתי</th><th>הערה</th><th>טופל</th><th></th></tr></thead>
+                <tbody>${absents.map(r => `<tr><td><b>${esc(r.first_name)} ${esc(r.last_name)}</b>${r.permanent ? ' <span class="badge badge-warning">קבוע</span>' : ''}${r.father_name ? `<div class="text-muted" style="font-size:12px">אבא: ${esc(r.father_name)}</div>` : ''}</td><td>${esc(r.class_name)}</td><td>${phones(r)}</td>
+                    <td class="num text-muted">${esc(r.absent_at || '')}</td><td class="text-muted">${r.absence_source === 'web' ? '<span class="badge">מזכירות</span> ' : ''}${esc(r.absence_note || '')}</td><td><label class="check"><input type="checkbox" data-handled="${r.student_id}" ${r.handled ? 'checked' : ''}> טופל</label></td>
+                    <td><button class="icon-btn" data-unabsent="${r.student_id}" data-name="${esc(r.first_name)}" title="ביטול הדיווח — יחזור לרשימת מי שלא קבע"><i class="fas fa-undo"></i></button></td></tr>`).join('')}</tbody></table></div>` : '<p class="text-muted" style="padding:0 16px 14px">אין עדיין דיווחים</p>'}</div>
             ${[...byClass].filter(([id]) => !classFilter || id === classFilter).map(([id, c]) => {
                 const info = data.classes[id] || {};
                 const booked = c.rows.filter(r => r.status === 'booked'), missing = c.rows.filter(r => r.status === 'missing');
@@ -111,7 +119,6 @@ export const BookingsView = {
                             <span class="badge badge-primary" title="עד מתי אפשר לקבוע כרגע בטלפון">פתוח בטלפון עד ${info.open_until || ''}</span>
                             <span class="text-muted">${booked.length} קבעו · ${missing.length} לא קבעו</span>
                             <button class="btn btn-sm btn-secondary" data-book-class="${id}"><i class="fas fa-plus"></i> קביעה</button>
-                            <button class="btn btn-sm btn-outline" data-absent-class="${id}"><i class="fas fa-user-slash"></i> לא ישתתף</button>
                             <button class="btn btn-sm btn-outline" data-block-class="${id}"><i class="fas fa-ban"></i> חסימת שעה</button>
                         </div></div>
                     ${info.blocked && info.blocked.length ? `<div style="padding:0 16px 10px"><span class="text-muted">שעות חסומות:</span> ${info.blocked.map(b => `<span class="badge badge-danger">${b} <button class="icon-btn" style="width:18px;height:18px" data-unblock="${id}" data-time="${b}" title="שחרור"><i class="fas fa-times"></i></button></span>`).join(' ')}</div>` : ''}
@@ -138,7 +145,8 @@ export const BookingsView = {
             try { await del(`/meetings/${m.id}/bookings/${b.dataset.cancel}`); ok('הפגישה בוטלה'); reload(); } catch (e) { fail(e); }
         });
         const studentsOf = cls => byClass.get(cls).rows;
-        $$('[data-absent-class]', el).forEach(b => b.onclick = () => absentDialog(m.id, studentsOf(+b.dataset.absentClass), { onDone: reload }));
+        const ab = $('#absAdd', el);
+        if (ab) ab.onclick = () => absentDialog(m.id, data.rows, { onDone: reload });
         $$('[data-absent]', el).forEach(b => b.onclick = () => absentDialog(m.id, studentsOf(+b.dataset.cls), { studentId: +b.dataset.absent, onDone: reload }));
         $$('[data-unabsent]', el).forEach(b => b.onclick = async () => {
             if (!await confirmDialog('ביטול הדיווח', `${esc(b.dataset.name)} יחזור לרשימת מי שעוד לא קבע. להמשיך?`, { okLabel: 'ביטול הדיווח' })) return;
