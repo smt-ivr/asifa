@@ -4,7 +4,7 @@
 //  שעות שנחסמו. פעולות: קביעה/הזזה בשם הורה, ביטול, חסימת שעה ושחרורה, טיפול ב"חזרו אליי".
 //  מתרענן לבד כל 20 שניות.
 // ============================================================
-import { get, post, put, del, esc, $, $$, ok, fail, phoneFmt, emptyState, confirmDialog, modal, go } from './client-app.js';
+import { get, post, put, del, esc, $, $$, ok, fail, phoneFmt, emptyState, confirmDialog, modal, go, pickerHtml, bindPicker } from './client-app.js';
 import { hebrewDate } from './client-hebdate.js';
 
 const SOURCE = { phone: 'טלפון', web: 'מזכירות', auto: 'אוטומטי' };
@@ -15,22 +15,21 @@ let timer = null;
 function absentDialog(meetingId, students, { studentId = null, onDone }) {
     const list = students.filter(s => s.status !== 'absent');
     if (!list.length) return fail(new Error('כל התלמידים כבר דווחו'));
-    const label = s => `${s.first_name} ${s.last_name}${s.father_name ? ` · אבא: ${s.father_name}` : ''} · ${s.class_name}${s.time ? ` · פגישה ב־${s.time} תבוטל` : ''}`;
-    const pre = list.find(s => s.student_id === studentId);
+    const items = list.map(s => ({ s, title: `${s.first_name} ${s.last_name}`, sub: [s.father_name && `אבא: ${s.father_name}`, (/^כיתה/.test(s.class_name) ? s.class_name : `כיתה ${s.class_name}`), s.time && `פגישה ב־${s.time} — תבוטל`].filter(Boolean).join(' · '), search: s.father_name }));
+    let chosen = () => null;
     modal({
         title: 'הוספה: לא ישתתף באסיפה', icon: 'fa-user-slash',
         body: `<form class="form-grid">
-            <label class="field full"><span>שם התלמיד או שם האבא</span><input class="input" id="aQ" list="aList" autocomplete="off" placeholder="התחילו להקליד..." value="${pre ? esc(label(pre)) : ''}">
-                <datalist id="aList">${list.map(s => `<option value="${esc(label(s))}"></option>`).join('')}</datalist></label>
+            ${pickerHtml('aPick', 'תלמיד', 'הקלידו שם תלמיד או שם האבא...')}
             <label class="field full"><span>הערה (לא חובה)</span><input class="input" id="aNote" placeholder="למשל: האב התקשר למזכירות"></label></form>`,
         buttons: [{ label: 'הוספה', cls: 'btn-primary', icon: 'fa-check', action: async m => {
-            const v = $('#aQ', m).value.trim();
-            const st = list.find(s => label(s) === v);
-            if (!st) throw new Error('בחרו תלמיד מהרשימה');
-            await post(`/meetings/${meetingId}/absences`, { student_id: st.student_id, note: $('#aNote', m).value });
+            const it = chosen();
+            if (!it) throw new Error('בחרו תלמיד מהרשימה');
+            await post(`/meetings/${meetingId}/absences`, { student_id: it.s.student_id, note: $('#aNote', m).value });
             ok('עודכן שלא ישתתף');
             onDone();
-        } }, { label: 'ביטול' }]
+        } }, { label: 'ביטול' }],
+        onOpen: m => { chosen = bindPicker(m, 'aPick', items, { selected: items.find(it => it.s.student_id === studentId) }); }
     });
 }
 

@@ -240,3 +240,38 @@ async function start(user) {
 }
 
 setupLogin(start);
+
+// ---------- בחירת תלמיד: חיפוש ורשימת תוצאות בתוך החלון (לא רשימה של הדפדפן) ----------
+// items: [{ id, title, sub, search }]  ·  מחזיר () => הפריט שנבחר (או null)
+export function pickerHtml(id, label, placeholder = 'הקלידו שם תלמיד, שם האבא או ת״ז...') {
+    return `<div class="field full picker" id="${id}"><span>${esc(label)}</span>
+        <div class="picker-chosen" hidden></div>
+        <input class="input picker-q" autocomplete="off" placeholder="${esc(placeholder)}">
+        <div class="picker-list"></div></div>`;
+}
+export function bindPicker(root, id, items, { selected = null, onPick } = {}) {
+    const box = root.querySelector(`#${id}`);
+    const q = box.querySelector('.picker-q'), list = box.querySelector('.picker-list'), chosen = box.querySelector('.picker-chosen');
+    let cur = null;
+    const norm = s => String(s || '').replace(/["'׳״\-\s]/g, '').toLowerCase();
+    const pick = it => {
+        cur = it;
+        chosen.hidden = !it; q.hidden = !!it; list.innerHTML = '';
+        if (it) {
+            chosen.innerHTML = `<div><b>${esc(it.title)}</b><div class="text-muted">${esc(it.sub || '')}</div></div><button type="button" class="icon-btn" title="החלפה"><i class="fas fa-times"></i></button>`;
+            chosen.querySelector('button').onclick = () => { pick(null); q.value = ''; q.focus(); draw(); };
+        }
+        if (onPick) onPick(it);
+    };
+    const draw = () => {
+        const t = norm(q.value);
+        const hits = (t ? items.filter(it => norm(`${it.title} ${it.sub} ${it.search || ''}`).includes(t)) : items).slice(0, 8);
+        list.innerHTML = hits.length ? hits.map((it, i) => `<button type="button" class="picker-item" data-i="${items.indexOf(it)}"><b>${esc(it.title)}</b><span class="text-muted">${esc(it.sub || '')}</span></button>`).join('')
+            : '<div class="text-muted" style="padding:8px">לא נמצא</div>';
+        list.querySelectorAll('.picker-item').forEach(b => { b.onclick = () => pick(items[+b.dataset.i]); });
+    };
+    q.oninput = draw;
+    q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const f = list.querySelector('.picker-item'); if (f) f.click(); } };
+    if (selected) pick(selected); else { draw(); setTimeout(() => q.focus(), 50); }
+    return () => cur;
+}

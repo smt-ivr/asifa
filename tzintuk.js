@@ -14,6 +14,14 @@ import { tenantToken, connStatus } from './yemot_conn.js';
 import { getLocalTime } from './time.js';
 
 const YM = 'https://www.call2all.co.il/ym/api/';
+// סוג המספר לפי מה שמעודכן: תווית (אב / אם / בית), אחרת קווי = בית, נייד בלי תווית = אב
+export function phoneType(phone, label) {
+    const l = String(label || '');
+    if (/אם|אמא/.test(l)) return 'mother';
+    if (/אב|אבא/.test(l)) return 'father';
+    if (/בית/.test(l)) return 'home';
+    return /^05/.test(String(phone)) ? 'father' : 'home';
+}
 const localNum = n => { n = String(n || '').replace(/\D/g, ''); return n.startsWith('972') ? '0' + n.slice(3) : n; };
 
 async function ym(token, method, params) {
@@ -45,7 +53,7 @@ export async function getTzintuk(env, ctx, url) {
     const meetingId = int(url.searchParams.get('meeting_id')) || (meetings.find(m => m.phone_status === 'open') || meetings[0] || {}).id;
     let families = [], classes = [];
     if (meetingId) {
-        const { results } = await env.DB.prepare(`SELECT p.phone, s.id, s.first_name, s.last_name, c.id class_id, c.name class_name,
+        const { results } = await env.DB.prepare(`SELECT p.phone, p.label, s.id, s.first_name, s.last_name, c.id class_id, c.name class_name,
                 CASE WHEN b.id IS NOT NULL THEN 'booked' WHEN a.student_id IS NOT NULL THEN 'absent' ELSE 'none' END st
             FROM ${t.students} s JOIN ${t.meetingClasses} mc ON mc.class_id = s.class_id AND mc.meeting_id = ?1
             JOIN ${t.classes} c ON c.id = s.class_id JOIN ${t.phones} p ON p.student_id = s.id
@@ -54,7 +62,8 @@ export async function getTzintuk(env, ctx, url) {
             ORDER BY p.phone, c.sort_order, s.first_name`).bind(meetingId).all();
         const map = new Map();
         for (const r of results) {
-            if (!map.has(r.phone)) map.set(r.phone, { phone: r.phone, kids: [] });
+            if (!map.has(r.phone)) map.set(r.phone, { phone: r.phone, type: phoneType(r.phone, r.label), kids: [] });
+            else if (r.label && phoneType(r.phone, r.label) !== 'father') map.get(r.phone).type = phoneType(r.phone, r.label);
             map.get(r.phone).kids.push({ id: r.id, name: `${r.first_name} ${r.last_name}`, class_id: r.class_id, class_name: r.class_name, st: r.st });
         }
         families = [...map.values()];

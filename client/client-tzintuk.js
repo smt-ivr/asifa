@@ -7,6 +7,7 @@ import { get, put, post, esc, $, $$, ok, fail, confirmDialog, go } from './clien
 import { connBar, bindConnBar } from './client-yemot-conn.js';
 
 const ST = { booked: ['badge-success', 'קבע'], absent: ['badge-warning', 'לא ישתתף'], none: ['', 'לא קבע'] };
+const TYPES = [['father', 'אב'], ['mother', 'אם'], ['home', 'בית']];
 const WHO = [
     ['some', 'יש ילד שעוד לא קבע', 'משפחה שקבעה לילד אחד ועוד לא לשני — מקבלת'],
     ['none', 'לא קבעו לאף ילד', 'רק משפחות שעוד לא קבעו כלום'],
@@ -22,6 +23,13 @@ export const TzintukView = {
         const st = { who: 'some', classes: new Set(d.classes.map(c => c.id)), q: '', off: new Set(), exclude: new Set(d.exclude), caller: d.locked_caller || d.last_caller };
         // כל משפחה: האם יש ילד פתוח (לא קבע ולא דיווח), האם כולם פתוחים
         const fams = d.families.map(f => ({ ...f, open: f.kids.some(k => k.st === 'none'), allOpen: f.kids.every(k => k.st === 'none') }));
+        st.types = new Set(TYPES.map(t => t[0]));
+        st.fallback = true;
+        // משפחה = כל המספרים של אותם ילדים
+        const byKid = new Map();
+        fams.forEach(f => f.kids.forEach(k => { if (!byKid.has(k.id)) byKid.set(k.id, []); byKid.get(k.id).push(f); }));
+        fams.forEach(f => { f.family = [...new Set(f.kids.flatMap(k => byKid.get(k.id)))]; });
+        const typeCount = t => fams.filter(f => f.type === t).length;
 
         const callers = d.callers.list;
         if (st.caller && !callers.some(c => c.n === st.caller)) callers.push({ n: st.caller, label: 'נשלח ממנו בפעם הקודמת' });
@@ -34,6 +42,9 @@ export const TzintukView = {
             <div class="card">
                 <div class="form-grid">
                     <div class="field full"><span>למי לשלוח</span><div class="chips" id="tzWho">${WHO.map(([v, t, h]) => `<label class="chip ${v === st.who ? 'on' : ''}" title="${esc(h)}"><input type="radio" name="who" value="${v}">${esc(t)}</label>`).join('')}</div></div>
+                    <div class="field full"><span>לאיזה מספר</span><div class="chips" id="tzType">${TYPES.map(([v, t]) => `<label class="chip on"><input type="checkbox" value="${v}" checked>${t} <small class="text-muted">${typeCount(v)}</small></label>`).join('')}</div>
+                        <label class="check" style="margin-top:6px"><input type="checkbox" id="tzFallback" checked> משפחה שאין לה מספר מהסוג שנבחר — לשלוח למספר אחר שלה</label>
+                        <small class="text-muted">לפי מה שמעודכן אצל התלמיד: תווית אב / אם / בית; בלי תווית — נייד נחשב אב וקווי נחשב בית</small></div>
                     <div class="field full"><span>כיתות <button class="btn btn-sm btn-outline" id="tzAllCls" type="button" style="padding:1px 8px;margin-right:6px">הכול / כלום</button></span><div class="chips" id="tzCls">${d.classes.map(c => `<label class="chip on" title="${esc(c.teacher_name || '')}"><input type="checkbox" value="${c.id}" checked>${esc(c.name)}</label>`).join('')}</div></div>
                 </div>
                 <p class="text-muted" style="margin-top:6px">מי שדיווח "לא נוכל להשתתף" נחשב כמי שסיים. מספר ששייך לכמה ילדים מקבל צינתוק אחד.</p>
@@ -69,7 +80,9 @@ export const TzintukView = {
             const kids = st.who === 'all' ? f.kids : f.kids.filter(k => k.st === 'none');
             if (!kids.some(k => st.classes.has(k.class_id))) return false;
             if (st.q && !(f.phone + ' ' + f.kids.map(k => k.name).join(' ')).includes(st.q)) return false;
-            return true;
+            if (st.types.has(f.type)) return true;
+            // אין למשפחה אף מספר מהסוגים שנבחרו — שולחים למספר אחר שלה
+            return st.fallback && st.types.size > 0 && !f.family.some(x => st.types.has(x.type) && !st.exclude.has(x.phone));
         };
         const targets = () => fams.filter(f => matches(f) && !st.off.has(f.phone) && !st.exclude.has(f.phone)).map(f => f.phone);
 
@@ -79,7 +92,7 @@ export const TzintukView = {
                 const ex = st.exclude.has(f.phone), on = !ex && !st.off.has(f.phone);
                 return `<tr data-p="${esc(f.phone)}" style="${on ? '' : 'opacity:.5'}">
                     <td><input type="checkbox" data-on ${on ? 'checked' : ''} ${ex ? 'disabled' : ''}></td>
-                    <td dir="ltr" style="text-align:right" class="num">${esc(f.phone)}</td>
+                    <td style="white-space:nowrap"><span dir="ltr" class="num">${esc(f.phone)}</span> <span class="badge">${(TYPES.find(t => t[0] === f.type) || [, ''])[1]}</span>${st.types.has(f.type) ? '' : ' <small class="text-muted" title="אין למשפחה מספר מהסוג שנבחר">במקום</small>'}</td>
                     <td>${f.kids.map(k => `<span class="badge ${ST[k.st][0]}" title="${ST[k.st][1]}">${esc(k.name)} · ${esc(k.class_name)} · ${ST[k.st][1]}</span>`).join(' ')}</td>
                     <td><button class="btn btn-sm ${ex ? 'btn-primary' : 'btn-outline'}" data-ex title="${ex ? 'להחזיר לקבלת צינתוקים' : 'המספר לא יקבל צינתוקים אף פעם (נשמר)'}"><i class="fas ${ex ? 'fa-undo' : 'fa-ban'}"></i> ${ex ? 'מוחרג — להחזיר' : 'לא לשלוח אף פעם'}</button></td></tr>`;
             }).join('') || '<tr><td colspan="4" class="text-muted" style="text-align:center;padding:20px">אין מספרים שמתאימים לסינון</td></tr>';
@@ -95,6 +108,8 @@ export const TzintukView = {
         }
 
         $$('#tzWho input', el).forEach(i => i.onchange = () => { st.who = i.value; $$('#tzWho .chip', el).forEach(c => c.classList.toggle('on', c.contains(i))); draw(); });
+        $$('#tzType input', el).forEach(i => i.onchange = () => { i.checked ? st.types.add(i.value) : st.types.delete(i.value); i.parentElement.classList.toggle('on', i.checked); draw(); });
+        $('#tzFallback', el).onchange = e => { st.fallback = e.target.checked; draw(); };
         $$('#tzCls input', el).forEach(i => i.onchange = () => { const id = +i.value; i.checked ? st.classes.add(id) : st.classes.delete(id); i.parentElement.classList.toggle('on', i.checked); draw(); });
         $('#tzAllCls', el).onclick = () => { const on = st.classes.size !== d.classes.length; $$('#tzCls input', el).forEach(i => { i.checked = on; i.parentElement.classList.toggle('on', on); }); st.classes = new Set(on ? d.classes.map(c => c.id) : []); draw(); };
         $$('#tzCaller input', el).forEach(i => i.onchange = () => {

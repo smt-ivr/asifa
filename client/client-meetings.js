@@ -4,7 +4,7 @@
 //    תאריך האסיפה (מוצג גם בתאריך עברי) · אורכי פגישה שההורה יוכל לבחור ·
 //    לכל כיתה: משתתפת או לא, שעות, ואילו אורכי פגישה מותרים בה
 // ============================================================
-import { get, post, put, del, esc, $, $$, modal, confirmDialog, ok, fail, emptyState, go } from './client-app.js';
+import { get, post, put, del, esc, $, $$, modal, confirmDialog, ok, fail, emptyState, go, pickerHtml, bindPicker } from './client-app.js';
 import { hebrewDate, gregorian } from './client-hebdate.js';
 
 const PRESET = [5, 10, 15, 20, 30];
@@ -277,24 +277,23 @@ async function renderRules(box, meetingId) {
     $('#ruleAdd', box).onclick = async () => {
         let students = [];
         try { students = await get('/students'); } catch (e) { return fail(e); }
-        const label = s => `${s.first_name} ${s.last_name}${s.class_name ? ` · ${s.class_name}` : ''}${s.id_number ? ` · ${s.id_number}` : ''}`;
+        const items = students.map(s => ({ s, title: `${s.first_name} ${s.last_name}`, sub: [s.father_name && `אבא: ${s.father_name}`, s.class_name && (/^כיתה/.test(s.class_name) ? s.class_name : `כיתה ${s.class_name}`), s.id_number && `ת״ז ${s.id_number}`].filter(Boolean).join(' · '), search: `${s.father_name || ''} ${s.id_number || ''}` }));
+        let chosen = () => null;
         modal({
             title: 'הוספת תלמיד מוחרג', icon: 'fa-user-lock',
             body: `<form class="form-grid">
-                <label class="field full"><span>תלמיד (שם או תעודת זהות)</span><input class="input" id="rStu" list="rStuList" autocomplete="off" placeholder="התחילו להקליד...">
-                    <datalist id="rStuList">${students.map(s => `<option value="${esc(label(s))}"></option>`).join('')}</datalist></label>
+                ${pickerHtml('rPick', 'תלמיד')}
                 <label class="field"><span>אסור לקבוע משעה</span><input class="input ltr-input" type="time" step="300" id="rFrom"></label>
                 <label class="field"><span>עד שעה</span><input class="input ltr-input" type="time" step="300" id="rTo"></label>
                 <label class="field full"><span>הערה</span><input class="input" id="rNote" placeholder="למשל: בקשת המלמד"></label></form>`,
             buttons: [{ label: 'ביטול' }, { label: 'הוספה', cls: 'btn-primary', icon: 'fa-check', action: async back => {
-                const v = $('#rStu', back).value.trim();
-                const digits = v.replace(/\D/g, '');
-                const st = students.find(s => label(s) === v) || (digits.length >= 5 ? students.find(s => String(s.id_number || '').replace(/^0+/, '') === digits.replace(/^0+/, '')) : null);
-                if (!st) throw new Error('בחרו תלמיד מהרשימה');
-                await post(`/meetings/${meetingId}/rules`, { student_id: st.id, block_from: $('#rFrom', back).value, block_to: $('#rTo', back).value, note: $('#rNote', back).value });
+                const it = chosen();
+                if (!it) throw new Error('בחרו תלמיד מהרשימה');
+                await post(`/meetings/${meetingId}/rules`, { student_id: it.s.id, block_from: $('#rFrom', back).value, block_to: $('#rTo', back).value, note: $('#rNote', back).value });
                 ok('נוסף');
                 renderRules(box, meetingId);
-            } }]
+            } }],
+            onOpen: m => { chosen = bindPicker(m, 'rPick', items); }
         });
     };
 }
