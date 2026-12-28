@@ -80,6 +80,15 @@ const FILES = {
     '/client-tzintuk.js': [clientTzintukJs, JS],
     '/client-yemot-conn.js': [clientYemotConnJs, JS]
 };
+// גרסת הממשק = טביעה של כל קבצי הדפדפן. הדף בודק אותה כל 30 שניות ומציע לרענן כשהשתנתה
+let CLIENT_VERSION = null;
+function clientVersion() {
+    if (CLIENT_VERSION) return CLIENT_VERSION;
+    let h = 0x811c9dc5;
+    for (const k of Object.keys(FILES).sort()) { const s = k + FILES[k][0]; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } }
+    CLIENT_VERSION = h.toString(36).slice(-6);
+    return CLIENT_VERSION;
+}
 const REG_FILES = {
     '/reg.css': [regCss, CSS],
     '/client-reg-app.js': [regAppJs, JS],
@@ -286,6 +295,7 @@ export default {
                 return errorResponse(e);
             }
         }
+        if (path === '/version') return new Response(JSON.stringify({ v: clientVersion() }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
         const file = FILES[path];
         if (file) return new Response(file[0], { headers: { 'Content-Type': `${file[1]}; charset=utf-8`, 'Cache-Control': 'no-cache' } });
         return new Response(indexHtml, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' } });

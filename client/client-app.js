@@ -186,8 +186,9 @@ function buildShell() {
     $('#menu').innerHTML = items.map(([k, v]) => `<a href="#${k}" class="menu-item" data-page="${k}"><i class="fas ${v.icon}"></i> ${v.title}</a>`).join('')
         + `<div style="flex:1"></div>
         <div class="sidebar-footer"><div class="logo-wrapper"><img src="https://smt-tel-manager.netlify.app/smt.png" alt="SMT" class="smt-logo" draggable="false"></div>
-            <div class="developer-credit">פותח ע"י שימי טרייטל</div></div>
+            <div class="developer-credit">פותח ע"י שימי טרייטל</div><div class="app-version" id="appVersion"></div></div>
         <a href="#" class="menu-item logout-btn" id="logoutBtn"><i class="fas fa-sign-out-alt"></i> התנתק</a>`;
+    checkVersion();
     const tenantName = u.tenant ? u.tenant.name : state.tenantName;
     $('#tenantName').textContent = tenantName || (isSuper ? 'ניהול-על' : '');
     $('#topbar-info').innerHTML = (isSuper ? `<span class="topbar-badge admin-badge"><i class="fas fa-shield-alt"></i> מנהל-על</span>` : '')
@@ -278,3 +279,22 @@ export function bindPicker(root, id, items, { selected = null, onPick } = {}) {
     if (selected) pick(selected); else { draw(); setTimeout(() => q.focus(), 50); }
     return () => cur;
 }
+
+// ---------- גרסה: מוצגת בקטן בתחתית התפריט; כל 30 שניות בודקים אם יש חדשה (לא מרעננים לבד) ----------
+let myVersion = null;
+async function checkVersion() {
+    try {
+        const r = await fetch('version', { cache: 'no-store' });
+        const { v } = await r.json();
+        if (!myVersion) myVersion = v;
+        const box = document.getElementById('appVersion');
+        if (!box) return;
+        box.innerHTML = v !== myVersion
+            ? `<a href="#" class="app-update" title="לחצו לרענון הדף"><i class="fas fa-sync-alt"></i> יש גרסה חדשה — לרענון</a>`
+            : `גרסה ${myVersion}`;
+        const a = box.querySelector('a');
+        if (a) a.onclick = e => { e.preventDefault(); location.reload(); };
+    } catch (e) { /* אין רשת — ננסה שוב */ }
+}
+setTimeout(checkVersion, 1500);
+setInterval(checkVersion, 30000);
