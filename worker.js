@@ -80,7 +80,7 @@ const FILES = {
     '/client-tzintuk.js': [clientTzintukJs, JS],
     '/client-yemot-conn.js': [clientYemotConnJs, JS]
 };
-// גרסת המערכת — מעלים בכל עדכון: תיקון / שינוי קטן 1.0.x, תוספת 1.x.0, שינוי גדול x.0.0.
+// גרסת המערכת — כל עדכון (קטן או גדול) מעלה את הספרה האחרונה באחת: 1.0.3 -> 1.0.4 -> 1.0.5 ...
 // הדף בודק אותה כל 30 שניות ומציע לרענן כשהיא השתנתה.
 const APP_VERSION = '1.0.3';
 const clientVersion = () => APP_VERSION;
