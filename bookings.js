@@ -191,3 +191,26 @@ export async function blockSlot(env, tenantId, meetingId, setup, slotMin) {
 export async function unblockSlot(env, tenantId, meetingId, classId, slotMin) {
     await env.DB.prepare(`DELETE FROM ${tables(tenantId).slots} WHERE meeting_id = ? AND class_id = ? AND slot_min = ? AND booking_id = 0`).bind(meetingId, classId, slotMin).run();
 }
+
+// ============================================================
+//  בחירה חכמה של שעות (טלפון + שיבוץ אוטומטי)
+//  beforeEnd: התלמיד לא יקבל את X הדקות האחרונות לפני סוף הפגישות (limit) — אם אין אחרת, מקבל את הקרובה
+//  noGaps:    רק שעה שצמודה לפגישה קיימת / לתחילת הכיתה — כדי שלא ייווצרו חורים (אם אין כזו — הכול)
+// ============================================================
+export async function takenSlots(env, tenantId, meetingId, classId, ownId) {
+    const { results } = await env.DB.prepare(`SELECT slot_min, booking_id FROM ${tables(tenantId).slots} WHERE meeting_id = ? AND class_id = ?`).bind(meetingId, classId).all();
+    return new Set(results.filter(r => !ownId || r.booking_id !== ownId).map(r => r.slot_min));
+}
+
+export function refineStarts(starts, { setup, duration, limit, beforeEnd = 0, noGaps = false, taken = null }) {
+    let out = starts;
+    if (beforeEnd > 0 && limit) {
+        const f = out.filter(s => s + duration <= limit - beforeEnd);
+        if (f.length) out = f;
+    }
+    if (noGaps && taken) {
+        const f = out.filter(s => s === setup.start || taken.has(s - setup.step) || taken.has(s + duration));
+        if (f.length) out = f;
+    }
+    return out;
+}

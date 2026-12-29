@@ -120,6 +120,7 @@ export const BookingsView = {
                     · ${data.capacity_mode === 'all' ? 'כל השעות פתוחות' : 'זמן פתוח לפי הביקוש'} · <span class="text-muted" id="bUpdated"></span></p></div>
                 <div class="toolbar">
                     <select class="input" id="bMeeting" style="width:auto">${meetings.map(x => `<option value="${x.id}" ${x.id === m.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+                    <button class="btn btn-primary" id="bAuto" title="קביעת שעה לכל מי שעוד לא קבע — בכיתות שמוצגות"><i class="fas fa-magic"></i> שיבוץ אוטומטי למי שלא קבע</button>
                     <button class="btn btn-outline" id="bExport" title="הורדה לאקסל — לפי הסינון"><i class="fas fa-file-excel"></i> הורדה לאקסל</button>
                     <button class="btn btn-outline" id="bRefresh"><i class="fas fa-sync"></i> רענון</button>
                     <a class="btn btn-outline" href="#meetings?id=${m.id}"><i class="fas fa-cog"></i> הגדרות האסיפה</a>
@@ -172,6 +173,7 @@ export const BookingsView = {
                             <span class="badge badge-primary" title="עד מתי אפשר לקבוע כרגע בטלפון">פתוח בטלפון עד ${info.open_until || ''}</span>
                             <span class="text-muted">${c.rows.filter(r => r.status === 'booked').length} קבעו · ${c.rows.filter(r => r.status === 'missing').length} לא קבעו</span>
                             <button class="btn btn-sm btn-secondary" data-book-class="${id}"><i class="fas fa-plus"></i> קביעה</button>
+                            <button class="btn btn-sm btn-outline" data-compact="${id}" title="הצעה לסגור חורים — פגישות מהסוף עוברות קדימה"><i class="fas fa-compress-alt"></i> צופף</button>
                             <button class="btn btn-sm btn-outline" data-block-class="${id}"><i class="fas fa-ban"></i> חסימת שעה</button>
                         </div></div>
                     ${info.blocked && info.blocked.length ? `<div style="padding:0 16px 10px"><span class="text-muted">שעות חסומות:</span> ${info.blocked.map(b => `<span class="badge badge-danger">${b} <button class="icon-btn" style="width:18px;height:18px" data-unblock="${id}" data-time="${b}" title="שחרור"><i class="fas fa-times"></i></button></span>`).join(' ')}</div>` : ''}
@@ -203,6 +205,33 @@ export const BookingsView = {
         let qt = null;
         $('#bQ', el).oninput = e => { clearTimeout(qt); qt = setTimeout(() => { ui.q = e.target.value.trim(); redraw(); }, 350); };
         if (ui.q) { const q = $('#bQ', el); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+        $('#bAuto', el).onclick = async () => {
+            const miss = data.rows.filter(r => r.status === 'missing' && clsOn(r.class_id));
+            if (!miss.length) return ok('כולם כבר קבעו או הודיעו שלא ישתתפו');
+            if (!await confirmDialog('שיבוץ אוטומטי', `לקבוע שעה ל־${miss.length} תלמידים שעוד לא קבעו${ui.classes ? ' (בכיתות שנבחרו)' : ''}? כל אחד יקבל את השעה הפנויה הראשונה, צמודה לפגישות הקיימות, בלי חפיפה עם האחים ולפי ההגבלות. ההורים לא מקבלים הודעה על כך.`, { okLabel: 'שיבוץ' })) return;
+            const btn = $('#bAuto', el); btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> משבץ...';
+            try {
+                const r = await post(`/meetings/${m.id}/autofill`, { class_ids: ui.classes ? [...ui.classes] : [] });
+                modal({ title: `שובצו ${r.done.length} תלמידים`, icon: 'fa-magic', wide: true,
+                    body: `${r.done.length ? `<div class="table-container"><table class="modern-table"><thead><tr><th>כיתה</th><th>תלמיד</th><th>שעה</th></tr></thead><tbody>${r.done.map(x => `<tr><td>${esc(x.class_name)}</td><td>${esc(x.name)}</td><td class="num"><b>${x.time}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
+                        ${r.failed.length ? `<div class="notice warning" style="margin-top:10px">לא נמצאה שעה עבור: ${r.failed.map(x => esc(`${x.name} (${x.class_name})`)).join(', ')}</div>` : ''}`,
+                    buttons: [{ label: 'סגירה', cls: 'btn-primary' }] });
+                reload();
+            } catch (e) { fail(e); btn.disabled = false; }
+        };
+        $$('[data-compact]', el).forEach(b => b.onclick = async () => {
+            let p;
+            try { p = await get(`/meetings/${m.id}/compact?class_id=${b.dataset.compact}`); } catch (e) { return fail(e); }
+            if (!p.moves.length) return ok('אין חורים שאפשר לסגור בכיתה הזו');
+            modal({ title: 'הצעה לצופף את הפגישות', icon: 'fa-compress-alt', wide: true,
+                body: `<p>הפגישות יסתיימו ב־<b>${p.new_end}</b> במקום ${p.old_end}. ${p.moves.length} הורים יעברו לשעה מוקדמת יותר:</p>
+                    <div class="table-container"><table class="modern-table"><thead><tr><th>תלמיד</th><th>שעה עכשיו</th><th>שעה חדשה</th></tr></thead><tbody>${p.moves.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${x.from}</td><td class="num"><b>${x.to}</b></td></tr>`).join('')}</tbody></table></div>
+                    <div class="notice warning" style="margin-top:10px"><i class="fas fa-exclamation-triangle"></i><span>ההורים לא מקבלים הודעה על השינוי — צריך לעדכן אותם. תלמידים עם הגבלה (מוחרגים) לא מוזזים.</span></div>`,
+                buttons: [{ label: 'ביצוע ההזזות', cls: 'btn-primary', icon: 'fa-check', action: async () => {
+                    const r = await post(`/meetings/${m.id}/compact`, { class_id: +b.dataset.compact });
+                    ok(`הוזזו ${r.moved} פגישות`); reload();
+                } }, { label: 'ביטול' }] });
+        });
         $('#bExport', el).onclick = () => {
             const rows = [...shown].sort((a, b) => a.class_name.localeCompare(b.class_name, 'he') || (a.start_min ?? 99999) - (b.start_min ?? 99999));
             downloadCsv(`פגישות - ${m.name}.csv`, [['כיתה', 'מלמד', 'שעה', 'עד', 'אורך (דק׳)', 'תלמיד', 'שם האב', 'מצב', 'טלפונים', 'נקבע דרך', 'הערה'],

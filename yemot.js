@@ -26,7 +26,7 @@ import { getLocalTime } from './time.js';
 import { tables, ensureTenantSchema } from './tenant_schema.js';
 import { phoneSettings, normalizeDid } from './phone.js';
 import { normalizePhone } from './students.js';
-import { classSetup, setupFromRow, availableStarts, book, cancelBooking, markAbsent, windowEnd } from './bookings.js';
+import { classSetup, setupFromRow, availableStarts, book, cancelBooking, markAbsent, windowEnd, refineStarts, takenSlots } from './bookings.js';
 import { logError } from './errors.js';
 
 const text = body => new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
@@ -113,7 +113,8 @@ async function loadFamily(env, c, extraId) {
     const t = c.t;
     const { results } = await env.DB.prepare(`SELECT s.*, cl.name class_name, cl.teacher_name, cl.sort_order,
             mc.start_time, mc.end_time, mc.durations mc_durations, mc.overflow_end,
-            (SELECT group_concat(r.block_from || '-' || r.block_to) FROM ${t.rules} r WHERE r.meeting_id = ?1 AND r.student_id = s.id) rule_blocks,
+            (SELECT group_concat(r.block_from || '-' || r.block_to) FROM ${t.rules} r WHERE r.meeting_id = ?1 AND r.student_id = s.id AND r.before_end IS NULL) rule_blocks,
+            (SELECT MAX(r.before_end) FROM ${t.rules} r WHERE r.meeting_id = ?1 AND r.student_id = s.id) rule_before_end,
             b.id b_id, b.start_min b_start, b.duration b_duration, a.id a_id
         FROM ${t.students} s
         JOIN ${t.classes} cl ON cl.id = s.class_id
@@ -211,7 +212,12 @@ async function startBooking(env, n, c, kids, k, prefix = []) {
 
 async function freeStarts(env, c, kids, k, duration) {
     const limit = await windowEnd(env, c.tenant.id, c.meeting, k.setup);
-    const starts = await availableStarts(env, c.tenant.id, c.meeting.id, k.setup, duration, k.id, siblingsBusy(kids, k.id), k.booking, limit);
+    let starts = await availableStarts(env, c.tenant.id, c.meeting.id, k.setup, duration, k.id, siblingsBusy(kids, k.id), k.booking, limit);
+    // חסימה לפני סוף הפגישות (תלמיד מוחרג) ו"בלי חורים" (הגדרת האסיפה)
+    if (k.rule_before_end || c.meeting.no_gaps) {
+        const taken = c.meeting.no_gaps ? await takenSlots(env, c.tenant.id, c.meeting.id, k.setup.class_id, k.booking && k.booking.id) : null;
+        starts = refineStarts(starts, { setup: k.setup, duration, limit, beforeEnd: k.rule_before_end || 0, noGaps: !!c.meeting.no_gaps, taken });
+    }
     return { starts, limit };
 }
 

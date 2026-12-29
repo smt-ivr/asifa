@@ -45,7 +45,7 @@ import { listStudents, createStudent, updateStudent, deleteStudent, deleteStuden
 import { listMeetings, createMeeting, meetingDetails, updateMeeting, deleteMeeting } from './meetings.js';
 import { listRules, addRule, deleteRule } from './rules.js';
 import { dashboard } from './dashboard.js';
-import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, updateAbsence, addAbsence, removeAbsence, callLog, addBlock, removeBlock, freeTimes, adminBook } from './phone.js';
+import { getPhoneSettings, updatePhoneSettings, meetingBookings, deleteBooking, updateAbsence, addAbsence, removeAbsence, autofill, getCompact, applyCompact, callLog, addBlock, removeBlock, freeTimes, adminBook } from './phone.js';
 import { handleYemot, findTenant } from './yemot.js';
 import { getConn, setConn, clearConn } from './yemot_conn.js';
 import { getTzintuk, setExclude, sendTzintuk } from './tzintuk.js';
@@ -82,7 +82,7 @@ const FILES = {
 };
 // גרסת המערכת — כל עדכון (קטן או גדול) מעלה את הספרה האחרונה באחת: 1.0.3 -> 1.0.4 -> 1.0.5 ...
 // הדף בודק אותה כל 30 שניות ומציע לרענן כשהיא השתנתה.
-const APP_VERSION = '1.0.3';
+const APP_VERSION = '1.0.4';
 const clientVersion = () => APP_VERSION;
 const REG_FILES = {
     '/reg.css': [regCss, CSS],
@@ -152,6 +152,9 @@ const ROUTES = [
     ['GET', /^\/meetings\/(\d+)\/free$/, (r, e, c, p, u) => freeTimes(e, c, +p[1], u)],
     ['POST', /^\/meetings\/(\d+)\/blocks$/, (r, e, c, p) => addBlock(r, e, c, +p[1])],
     ['DELETE', /^\/meetings\/(\d+)\/blocks$/, (r, e, c, p) => removeBlock(r, e, c, +p[1])],
+    ['POST', /^\/meetings\/(\d+)\/autofill$/, (r, e, c, p) => autofill(r, e, c, +p[1])],
+    ['GET', /^\/meetings\/(\d+)\/compact$/, (r, e, c, p, u) => getCompact(e, c, +p[1], u)],
+    ['POST', /^\/meetings\/(\d+)\/compact$/, (r, e, c, p) => applyCompact(r, e, c, +p[1])],
     ['POST', /^\/meetings\/(\d+)\/absences$/, (r, e, c, p) => addAbsence(r, e, c, +p[1])],
     ['DELETE', /^\/meetings\/(\d+)\/absences\/(\d+)$/, (r, e, c, p) => removeAbsence(e, c, +p[1], +p[2])],
     ['PUT', /^\/meetings\/(\d+)\/absences\/(\d+)$/, (r, e, c, p) => updateAbsence(r, e, c, +p[1], +p[2])],

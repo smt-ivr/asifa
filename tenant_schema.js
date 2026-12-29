@@ -205,6 +205,11 @@ const VERSIONS = [
             created_at TEXT NOT NULL
         )`,
         `CREATE INDEX IF NOT EXISTS ${t.rules}_ms ON ${t.rules}(meeting_id, student_id)`
+    ],
+    // גרסה 9 — חסימה יחסית לסוף הפגישות (לא בשעון), ו"בלי חורים" להורים בטלפון
+    t => [
+        `ALTER TABLE ${t.rules} ADD COLUMN before_end INTEGER`,
+        `ALTER TABLE ${t.meetings} ADD COLUMN no_gaps INTEGER NOT NULL DEFAULT 0`
     ]
 ];
 

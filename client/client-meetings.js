@@ -125,6 +125,8 @@ async function renderDetail(el, id) {
                     <div class="toolbar"><input class="input" type="number" min="0" max="120" step="5" id="mReserve" value="${esc(m.reserve_minutes ?? 15)}" style="width:80px"><span class="text-muted">דקות אחרונות סגורות להורים</span></div>
                     <small>נפתחות רק כשכל השעות שלפניהן כבר תפוסות. 0 = בלי מרווח. בכל כיתה אפשר לקבוע אחרת בעמודה "מרווח בסוף" (ריק = כמו כאן). המנהל באתר יכול לקבוע גם בזמן הזה.<br>
                     <b>הרחבה עד</b> (בטבלת הכיתות): אם כל שעות הכיתה מלאות, אפשר לקבוע גם אחרי שעת הסיום עד השעה הזו — רק כשאין ברירה</small></div>
+                <div class="field full"><label class="check"><input type="checkbox" id="mNoGaps" ${m.no_gaps ? 'checked' : ''}> <b>בלי חורים</b> — הורים בטלפון יקבלו רק שעה שצמודה לפגישה קיימת (או לתחילת הכיתה)</label>
+                    <small>כך הפגישות נשארות רצופות. אם אין שעה צמודה פנויה — מוצעות כל השעות</small></div>
             </div>
         </div>
 
@@ -233,7 +235,7 @@ async function renderDetail(el, id) {
             await put(`/meetings/${id}`, { name: $('#mName', el).value, meeting_date: $('#mDate', el).value, notes: $('#mNotes', el).value, durations, classes,
                 phone_status: phoneStatus, booking_closes_at: $('#mCloses', el).value,
                 open_at: $('#mOpenAt', el).value, early_open_at: $('#mEarlyAt', el).value, early_min_kids: +$('#mEarlyKids', el).value,
-                capacity_mode: ($('input[name=mCap]:checked', el) || {}).value, capacity_margin: +$('#mMargin', el).value, reserve_minutes: +$('#mReserve', el).value });
+                capacity_mode: ($('input[name=mCap]:checked', el) || {}).value, capacity_margin: +$('#mMargin', el).value, reserve_minutes: +$('#mReserve', el).value, no_gaps: $('#mNoGaps', el).checked });
             dirty.v = false;
             ok('האסיפה נשמרה');
             renderDetail(el, id);
@@ -265,7 +267,7 @@ async function renderRules(box, meetingId) {
         <p class="text-muted" style="padding:0 16px">לפי בקשת המלמד: בשעות האלה ההורים לא יוכלו לקבוע לתלמיד בטלפון. המנהל באתר יכול לקבוע בכל זאת</p>
         ${rules.length ? `<div class="table-container"><table class="modern-table"><thead><tr><th>תלמיד</th><th>כיתה</th><th>אסור לקבוע</th><th>הערה</th><th></th></tr></thead>
         <tbody>${rules.map(r => `<tr><td>${esc(`${r.first_name} ${r.last_name}`)} <span class="text-muted ltr">${esc(r.id_number || '')}</span></td><td>${esc(r.class_name || '')}${r.teacher_name ? ` <span class="text-muted">· ${esc(r.teacher_name)}</span>` : ''}</td>
-            <td class="num">${esc(r.block_from)}–${esc(r.block_to)}</td><td class="text-muted">${esc(r.note || '')}</td>
+            <td class="num">${r.before_end ? `${r.before_end} הדקות האחרונות לפני סוף הפגישות` : `${esc(r.block_from)}–${esc(r.block_to)}`}</td><td class="text-muted">${esc(r.note || '')}</td>
             <td><button class="btn btn-sm btn-outline" data-rdel="${r.id}" title="מחיקה"><i class="fas fa-trash"></i></button></td></tr>`).join('')}</tbody></table></div>`
         : '<p class="text-muted" style="padding:0 16px 16px">אין תלמידים מוחרגים</p>'}`;
     box.querySelectorAll('[data-rdel]').forEach(b => {
@@ -283,17 +285,29 @@ async function renderRules(box, meetingId) {
             title: 'הוספת תלמיד מוחרג', icon: 'fa-user-lock',
             body: `<form class="form-grid">
                 ${pickerHtml('rPick', 'תלמיד')}
-                <label class="field"><span>אסור לקבוע משעה</span><input class="input ltr-input" type="time" step="300" id="rFrom"></label>
-                <label class="field"><span>עד שעה</span><input class="input ltr-input" type="time" step="300" id="rTo"></label>
+                <div class="field full"><span>סוג החסימה</span><div class="chips" id="rMode">
+                    <label class="chip on"><input type="radio" name="rmode" value="end" checked>לפני סוף הפגישות של המלמד</label>
+                    <label class="chip"><input type="radio" name="rmode" value="time">שעות קבועות</label></div></div>
+                <label class="field full" data-m="end"><span>כמה דקות לפני הסוף אסור לו</span><div class="toolbar"><input class="input ltr-input" type="number" min="5" max="180" step="5" id="rBefore" value="30" style="width:90px"><span class="text-muted">דקות — לא יקבל פגישה בסוף, גם כשהכיתה נגמרת מוקדם</span></div></label>
+                <label class="field" data-m="time" style="display:none"><span>אסור לקבוע משעה</span><input class="input ltr-input" type="time" step="300" id="rFrom"></label>
+                <label class="field" data-m="time" style="display:none"><span>עד שעה</span><input class="input ltr-input" type="time" step="300" id="rTo"></label>
                 <label class="field full"><span>הערה</span><input class="input" id="rNote" placeholder="למשל: בקשת המלמד"></label></form>`,
             buttons: [{ label: 'ביטול' }, { label: 'הוספה', cls: 'btn-primary', icon: 'fa-check', action: async back => {
                 const it = chosen();
                 if (!it) throw new Error('בחרו תלמיד מהרשימה');
-                await post(`/meetings/${meetingId}/rules`, { student_id: it.s.id, block_from: $('#rFrom', back).value, block_to: $('#rTo', back).value, note: $('#rNote', back).value });
+                const mode = back.querySelector('input[name=rmode]:checked').value;
+                await post(`/meetings/${meetingId}/rules`, mode === 'end' ? { student_id: it.s.id, before_end: +$('#rBefore', back).value, note: $('#rNote', back).value }
+                    : { student_id: it.s.id, block_from: $('#rFrom', back).value, block_to: $('#rTo', back).value, note: $('#rNote', back).value });
                 ok('נוסף');
                 renderRules(box, meetingId);
             } }],
-            onOpen: m => { chosen = bindPicker(m, 'rPick', items); }
+            onOpen: m => {
+                chosen = bindPicker(m, 'rPick', items);
+                m.querySelectorAll('input[name=rmode]').forEach(i => i.onchange = () => {
+                    m.querySelectorAll('#rMode .chip').forEach(c => c.classList.toggle('on', c.contains(i)));
+                    m.querySelectorAll('[data-m]').forEach(x => { x.style.display = x.dataset.m === i.value ? '' : 'none'; });
+                });
+            }
         });
     };
 }

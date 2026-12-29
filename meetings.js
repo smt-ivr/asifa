@@ -96,9 +96,9 @@ export async function updateMeeting(request, env, ctx, id) {
     // מרווח ביטחון בסוף (דקות) — לכל הכיתות; כיתה יכולה לקבוע אחרת
     const reserve = b.reserve_minutes !== undefined ? Math.min(120, Math.max(0, int(b.reserve_minutes) || 0)) : (m.reserve_minutes ?? 15);
     const stmts = [env.DB.prepare(`UPDATE ${t.meetings} SET name = ?, meeting_date = ?, durations = ?, notes = ?, phone_status = ?, booking_closes_at = ?,
-            open_at = ?, early_open_at = ?, early_min_kids = ?, capacity_mode = ?, capacity_margin = ?, reserve_minutes = ?, updated_at = ? WHERE id = ?`)
+            open_at = ?, early_open_at = ?, early_min_kids = ?, capacity_mode = ?, capacity_margin = ?, reserve_minutes = ?, no_gaps = ?, updated_at = ? WHERE id = ?`)
         .bind(name, date, JSON.stringify(durations), b.notes !== undefined ? (str(b.notes, 1000) || null) : m.notes, phoneStatus, closes,
-            openAt, earlyAt, earlyKids, capMode, capMargin, reserve, getLocalTime(), id)];
+            openAt, earlyAt, earlyKids, capMode, capMargin, reserve, b.no_gaps !== undefined ? (b.no_gaps ? 1 : 0) : (m.no_gaps || 0), getLocalTime(), id)];
 
     if (Array.isArray(b.classes)) {
         const { results: all } = await env.DB.prepare(`SELECT id, name FROM ${t.classes}`).all();

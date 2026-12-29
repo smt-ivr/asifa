@@ -31,6 +31,14 @@ export async function addRule(request, env, ctx, meetingId) {
     if (int(b.student_id)) st = await env.DB.prepare(`SELECT id FROM ${t.students} WHERE id = ?`).bind(int(b.student_id)).first();
     else if (b.id_number) st = await env.DB.prepare(`SELECT id FROM ${t.students} WHERE ltrim(id_number, '0') = ?`).bind(String(b.id_number).replace(/\D/g, '').replace(/^0+/, '')).first();
     if (!st) throw notFound('התלמיד לא נמצא');
+    const be = int(b.before_end);
+    if (be) {
+        // חסימה יחסית: X דקות לפני סוף הפגישות של המלמד (לא לפי השעון)
+        if (be < 5 || be > 180) throw badRequest('מספר הדקות לפני הסוף צריך להיות בין 5 ל-180');
+        await env.DB.prepare(`INSERT INTO ${t.rules} (meeting_id, student_id, block_from, block_to, before_end, note, created_at) VALUES (?, ?, '', '', ?, ?, ?)`)
+            .bind(meetingId, st.id, be, str(b.note, 200) || null, getLocalTime()).run();
+        return listRules(env, ctx, meetingId);
+    }
     if (!validTime(b.block_from) || !validTime(b.block_to)) throw badRequest('יש להזין שעת התחלה וסיום לחסימה');
     b.block_from = String(b.block_from).padStart(5, '0'); b.block_to = String(b.block_to).padStart(5, '0');
     if (toMinutes(b.block_to) <= toMinutes(b.block_from)) throw badRequest('שעת הסיום חייבת להיות אחרי שעת ההתחלה');

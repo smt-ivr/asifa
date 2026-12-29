@@ -12,7 +12,7 @@ import { readJson, str, int, badRequest, notFound, forbidden, conflict } from '.
 import { requireTenant } from './auth.js';
 import { getLocalTime } from './time.js';
 import { tables } from './tenant_schema.js';
-import { cancelBooking, classSetup, windowEnd, availableStarts, book, blockSlot, unblockSlot, familyOf, familyBusy, hardEnd, markAbsent } from './bookings.js';
+import { cancelBooking, classSetup, windowEnd, availableStarts, book, blockSlot, unblockSlot, familyOf, familyBusy, hardEnd, markAbsent, refineStarts, takenSlots } from './bookings.js';
 import { getConfig } from './settings.js';
 
 export const PHONE_DEFAULTS = {
@@ -223,4 +223,116 @@ export async function adminBook(request, env, ctx, meetingId) {
     const busy = await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, st.id), st.id);
     await book(env, ctx.tenant.id, { meetingId, setup, studentId: st.id, start, duration: int(b.duration) || setup.durations[0], source: 'web', busy, limit: hardEnd(setup) });
     return { booked: true };
+}
+
+// ============================================================
+//  שיבוץ אוטומטי למי שלא קבע  ·  הצעה לצופף פגישות (סגירת חורים)
+// ============================================================
+async function rulesOf(env, t, meetingId) {
+    const { results } = await env.DB.prepare(`SELECT student_id, block_from, block_to, before_end FROM ${t.rules} WHERE meeting_id = ?`).bind(meetingId).all();
+    const map = new Map();
+    for (const r of results) {
+        if (!map.has(r.student_id)) map.set(r.student_id, { blocks: [], beforeEnd: 0 });
+        const x = map.get(r.student_id);
+        if (r.before_end) x.beforeEnd = Math.max(x.beforeEnd, r.before_end);
+        else if (toMin(r.block_from) !== null && toMin(r.block_to) !== null) x.blocks.push([toMin(r.block_from), toMin(r.block_to)]);
+    }
+    return map;
+}
+
+// POST /meetings/:id/autofill { class_ids: [...] } — כל מי שלא קבע ולא הודיע: השעה הפנויה הראשונה (בלי חורים), באורך הקצר
+export async function autofill(request, env, ctx, meetingId) {
+    requireTenant(ctx);
+    const t = tables(ctx.tenant.id);
+    const b = await readJson(request);
+    const meeting = await env.DB.prepare(`SELECT * FROM ${t.meetings} WHERE id = ?`).bind(meetingId).first();
+    if (!meeting) throw notFound('האסיפה לא נמצאה');
+    const only = Array.isArray(b.class_ids) && b.class_ids.length ? new Set(b.class_ids.map(Number)) : null;
+    const rules = await rulesOf(env, t, meetingId);
+    const { results: kids } = await env.DB.prepare(`SELECT s.id, s.first_name, s.last_name, s.class_id, c.name class_name FROM ${t.students} s
+        JOIN ${t.meetingClasses} mc ON mc.class_id = s.class_id AND mc.meeting_id = ?1 JOIN ${t.classes} c ON c.id = s.class_id
+        WHERE NOT EXISTS (SELECT 1 FROM ${t.bookings} x WHERE x.meeting_id = ?1 AND x.student_id = s.id)
+          AND NOT EXISTS (SELECT 1 FROM ${t.absences} a WHERE a.meeting_id = ?1 AND a.student_id = s.id)
+        ORDER BY c.sort_order, c.name, s.last_name, s.first_name`).bind(meetingId).all();
+    // מי שיש לו הגבלה — קודם, כדי שיקבל שעה טובה
+    const list = kids.filter(k => !only || only.has(k.class_id)).sort((a, z) => (rules.has(z.id) ? 1 : 0) - (rules.has(a.id) ? 1 : 0));
+    const setups = new Map(), done = [], failed = [];
+    for (const k of list) {
+        if (!setups.has(k.class_id)) setups.set(k.class_id, await classSetup(env, ctx.tenant.id, meetingId, k.class_id));
+        const setup = setups.get(k.class_id);
+        const rule = rules.get(k.id) || { blocks: [], beforeEnd: 0 };
+        const duration = setup.durations[0];
+        const busy = [...await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, k.id), k.id), ...rule.blocks];
+        let limit = await windowEnd(env, ctx.tenant.id, meeting, setup);
+        let starts = await availableStarts(env, ctx.tenant.id, meetingId, setup, duration, k.id, busy, null, limit);
+        if (!starts.length) { limit = hardEnd(setup); starts = await availableStarts(env, ctx.tenant.id, meetingId, setup, duration, k.id, busy, null, limit); }
+        starts = refineStarts(starts, { setup, duration, limit, beforeEnd: rule.beforeEnd, noGaps: true, taken: await takenSlots(env, ctx.tenant.id, meetingId, setup.class_id) });
+        const name = `${k.first_name} ${k.last_name}`;
+        if (!starts.length) { failed.push({ name, class_name: k.class_name }); continue; }
+        try {
+            await book(env, ctx.tenant.id, { meetingId, setup, studentId: k.id, start: starts[0], duration, source: 'auto', busy, limit });
+            done.push({ name, class_name: k.class_name, time: hhmm(starts[0]) });
+        } catch (e) { failed.push({ name, class_name: k.class_name }); }
+    }
+    return { done, failed };
+}
+
+// תכנית צופף לכיתה: פגישות מהסוף עוברות לחורים שלפניהן (רק מי שאין לו הגבלה, בלי חפיפה עם אחים)
+async function compactPlan(env, ctx, meetingId, classId) {
+    const t = tables(ctx.tenant.id);
+    const setup = await setupFor(env, ctx, meetingId, classId);
+    const rules = await rulesOf(env, t, meetingId);
+    const { results } = await env.DB.prepare(`SELECT b.student_id, b.start_min, b.duration, s.first_name, s.last_name FROM ${t.bookings} b JOIN ${t.students} s ON s.id = b.student_id
+        WHERE b.meeting_id = ? AND b.class_id = ? ORDER BY b.start_min`).bind(meetingId, classId).all();
+    const { results: blocked } = await env.DB.prepare(`SELECT slot_min FROM ${t.slots} WHERE meeting_id = ? AND class_id = ? AND booking_id = 0`).bind(meetingId, classId).all();
+    const bks = results.map(r => ({ ...r, from: r.start_min }));
+    const fixed = new Set(blocked.map(r => r.slot_min));
+    const busyOf = new Map();
+    for (const x of bks) busyOf.set(x.student_id, await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, x.student_id), x.student_id));
+    const occupied = () => { const s = new Set(fixed); for (const x of bks) for (let m = x.start_min; m < x.start_min + x.duration; m += setup.step) s.add(m); return s; };
+    const endOf = () => Math.max(setup.start, ...bks.map(x => x.start_min + x.duration));
+    const oldEnd = endOf();
+    for (let guard = 0; guard < 200; guard++) {
+        const occ = occupied(), end = endOf();
+        let moved = false;
+        for (let h = setup.start; h < end && !moved; h += setup.step) {
+            if (occ.has(h)) continue;
+            let len = 0;
+            while (h + len < end && !occ.has(h + len)) len += setup.step;
+            // מועמד: הפגישה המאוחרת ביותר שנכנסת לחור
+            const cands = bks.filter(x => x.start_min > h && x.duration <= len && !rules.has(x.student_id)).sort((a, z) => z.start_min - a.start_min);
+            for (const x of cands) {
+                const fam = busyOf.get(x.student_id) || [];
+                if (fam.some(([a, z]) => h < z && h + x.duration > a)) continue;
+                x.start_min = h;
+                moved = true;
+                break;
+            }
+            h += len - setup.step;
+        }
+        if (!moved) break;
+    }
+    const moves = bks.filter(x => x.start_min !== x.from).map(x => ({ student_id: x.student_id, name: `${x.first_name} ${x.last_name}`, from: hhmm(x.from), to: hhmm(x.start_min), to_min: x.start_min, duration: x.duration }));
+    return { setup, moves, old_end: hhmm(oldEnd), new_end: hhmm(endOf()) };
+}
+
+export async function getCompact(env, ctx, meetingId, url) {
+    const { moves, old_end, new_end } = await compactPlan(env, ctx, meetingId, int(url.searchParams.get('class_id')));
+    return { moves: moves.map(({ to_min, ...m }) => m), old_end, new_end };
+}
+
+// ביצוע: לפי הסדר שבתכנית (כל יעד כבר פנוי כשמגיעים אליו)
+export async function applyCompact(request, env, ctx, meetingId) {
+    const b = await readJson(request);
+    const { setup, moves } = await compactPlan(env, ctx, meetingId, int(b.class_id));
+    const t = tables(ctx.tenant.id);
+    const order = [...moves].sort((a, z) => a.to_min - z.to_min);
+    let n = 0;
+    for (const m of order) {
+        const cur = await env.DB.prepare(`SELECT source FROM ${t.bookings} WHERE meeting_id = ? AND student_id = ?`).bind(meetingId, m.student_id).first();
+        const busy = await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, m.student_id), m.student_id);
+        try { await book(env, ctx.tenant.id, { meetingId, setup, studentId: m.student_id, start: m.to_min, duration: m.duration, source: (cur && cur.source) || 'web', busy, limit: hardEnd(setup) }); n++; }
+        catch (e) { /* נתפס בינתיים — מדלגים */ }
+    }
+    return { moved: n, planned: moves.length };
 }
