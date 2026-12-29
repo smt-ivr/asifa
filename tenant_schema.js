@@ -29,7 +29,8 @@ export const tables = tenantId => {
         registrations: `${p}registrations`,
         regParents: `${p}reg_parents`,
         regFamilies: `${p}reg_families`,
-        rules: `${p}student_rules`
+        rules: `${p}student_rules`,
+        ops: `${p}auto_ops`
     };
 };
 
@@ -210,6 +211,22 @@ const VERSIONS = [
     t => [
         `ALTER TABLE ${t.rules} ADD COLUMN before_end INTEGER`,
         `ALTER TABLE ${t.meetings} ADD COLUMN no_gaps INTEGER NOT NULL DEFAULT 0`
+    ],
+    // גרסה 10 — יומן פעולות אוטומטיות (שיבוץ / צופף) עם מצב לפני ואחרי, לשחזור
+    t => [
+        `CREATE TABLE IF NOT EXISTS ${t.ops} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            meeting_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            title TEXT,
+            items TEXT NOT NULL,
+            by_name TEXT,
+            created_at TEXT NOT NULL,
+            undone_at TEXT,
+            undone_by TEXT,
+            undo_note TEXT
+        )`,
+        `CREATE INDEX IF NOT EXISTS ${t.ops}_m ON ${t.ops}(meeting_id)`
     ]
 ];
 

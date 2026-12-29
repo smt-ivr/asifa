@@ -150,6 +150,12 @@ export const BookingsView = {
                     <td class="num">${b.last ? hh(b.last) : '—'}</td><td class="num">${esc(b.info.open_until || '')}${b.info.end && b.info.open_until !== b.info.end ? ` <small class="text-muted">/ ${esc(b.info.end)}</small>` : ''}</td></tr>`; }).join('')}
                 ${brk.length > 1 ? `<tr style="font-weight:700;background:#f8fafc"><td>סה״כ</td><td></td>${['total', 'booked', 'missing', 'absent'].map(k => `<td class="num">${brk.reduce((a, b) => a + b[k], 0)}</td>`).join('')}<td></td><td></td><td></td></tr>` : ''}</tbody></table></div>` : ''}
             </div>
+            ${(data.ops || []).length ? `<div class="card flush"><div class="card-head" style="padding-bottom:10px"><h3><i class="fas fa-history"></i> שינויים אוטומטיים — שיבוץ וצופף</h3></div>
+                <div class="table-container"><table class="modern-table"><thead><tr><th>מתי</th><th>פעולה</th><th>ע״י</th><th>מצב</th><th></th></tr></thead>
+                <tbody>${data.ops.map(o => `<tr><td class="num">${esc(String(o.at).slice(5, 16).replace('-', '/'))}</td><td><b>${esc(o.title)}</b></td><td>${esc(o.by || '')}</td>
+                    <td>${o.undone_at ? `<span class="badge">שוחזר ${esc(String(o.undone_at).slice(11, 16))}</span>${o.undo_note ? `<div class="text-muted" style="font-size:12px">${esc(o.undo_note)}</div>` : ''}` : '<span class="badge badge-success">פעיל</span>'}</td>
+                    <td style="white-space:nowrap"><button class="btn btn-sm btn-outline" data-op-view="${o.id}"><i class="fas fa-list"></i> פרטים</button>
+                    ${o.undone_at ? '' : `<button class="btn btn-sm btn-outline" data-op-undo="${o.id}"><i class="fas fa-undo"></i> שחזור</button>`}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
             ${ui.view === 'table' ? `<div class="card flush"><div class="card-head"><h3><i class="fas fa-list"></i> כל התלמידים (${shown.length})</h3></div>
                 <div class="table-container"><table class="modern-table"><thead><tr><th>כיתה</th><th>תלמיד</th><th>שם האב</th><th>מצב</th><th>שעה</th><th>טלפונים</th><th>נקבע דרך</th></tr></thead>
                 <tbody>${[...shown].sort((a, b) => (a.start_min ?? 99999) - (b.start_min ?? 99999)).map(r => `<tr><td>${esc(r.class_name)}</td><td><b>${esc(r.first_name)} ${esc(r.last_name)}</b></td><td>${esc(r.father_name || '')}</td>
@@ -208,20 +214,36 @@ export const BookingsView = {
         $('#bAuto', el).onclick = async () => {
             const miss = data.rows.filter(r => r.status === 'missing' && clsOn(r.class_id));
             if (!miss.length) return ok('כולם כבר קבעו או הודיעו שלא ישתתפו');
-            if (!await confirmDialog('שיבוץ אוטומטי', `לקבוע שעה ל־${miss.length} תלמידים שעוד לא קבעו${ui.classes ? ' (בכיתות שנבחרו)' : ''}? כל אחד יקבל את השעה הפנויה הראשונה, צמודה לפגישות הקיימות, בלי חפיפה עם האחים ולפי ההגבלות. ההורים לא מקבלים הודעה על כך.`, { okLabel: 'שיבוץ' })) return;
-            const btn = $('#bAuto', el); btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> משבץ...';
-            try {
-                const r = await post(`/meetings/${m.id}/autofill`, { class_ids: ui.classes ? [...ui.classes] : [] });
-                modal({ title: `שובצו ${r.done.length} תלמידים`, icon: 'fa-magic', wide: true,
-                    body: `${r.done.length ? `<div class="table-container"><table class="modern-table"><thead><tr><th>כיתה</th><th>תלמיד</th><th>שעה</th></tr></thead><tbody>${r.done.map(x => `<tr><td>${esc(x.class_name)}</td><td>${esc(x.name)}</td><td class="num"><b>${x.time}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
-                        ${r.failed.length ? `<div class="notice warning" style="margin-top:10px">לא נמצאה שעה עבור: ${r.failed.map(x => esc(`${x.name} (${x.class_name})`)).join(', ')}</div>` : ''}`,
-                    buttons: [{ label: 'סגירה', cls: 'btn-primary' }] });
-                reload();
-            } catch (e) { fail(e); btn.disabled = false; }
+            const btn = $('#bAuto', el), html = btn.innerHTML;
+            btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> מחשב שיבוץ...';
+            let p;
+            try { p = await post(`/meetings/${m.id}/autofill`, { class_ids: ui.classes ? [...ui.classes] : [] }); }
+            catch (e) { return fail(e); }
+            finally { btn.disabled = false; btn.innerHTML = html; }
+            if (!p.plan.length) return fail(new Error('לא נמצאו שעות פנויות לשיבוץ'));
+            modal({ title: `הצעת שיבוץ — ${p.plan.length} תלמידים`, icon: 'fa-magic', wide: true,
+                body: `<p>זו הצעה בלבד — <b>עוד לא נשמר כלום</b>. אפשר לשנות שעה לכל תלמיד או להוריד את הסימון ממי שלא רוצים לשבץ.</p>
+                    <div class="table-container"><table class="modern-table"><thead><tr><th></th><th>כיתה</th><th>תלמיד</th><th>שעה</th><th></th></tr></thead><tbody>
+                    ${p.plan.map((x, i) => `<tr><td><input type="checkbox" class="af-on" data-i="${i}" checked></td><td>${esc(x.class_name)}</td><td><b>${esc(x.name)}</b></td>
+                        <td><select class="input ltr-input af-time" data-i="${i}" style="width:110px">${x.options.map(o => `<option ${o === x.time ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
+                        <td class="text-muted" style="font-size:12px">${esc(x.note || '')}</td></tr>`).join('')}</tbody></table></div>
+                    ${p.failed.length ? `<div class="notice warning" style="margin-top:10px">לא נמצאה שעה עבור: ${p.failed.map(x => esc(`${x.name} (${x.class_name})`)).join(', ')}</div>` : ''}
+                    <div class="notice" style="margin-top:10px"><i class="fas fa-info-circle"></i><span>ההורים לא מקבלים הודעה. אחרי השמירה הפעולה מופיעה ב"שינויים אוטומטיים" ואפשר לשחזר אותה.</span></div>`,
+                buttons: [{ label: 'שמירת השיבוץ', cls: 'btn-primary', icon: 'fa-check', action: async back => {
+                    const items = p.plan.map((x, i) => ({ ...x, on: back.querySelector(`.af-on[data-i="${i}"]`).checked, time: back.querySelector(`.af-time[data-i="${i}"]`).value }))
+                        .filter(x => x.on).map(x => ({ student_id: x.student_id, time: x.time, duration: x.duration }));
+                    const seen = new Set();
+                    for (const x of items) { const k = `${p.plan.find(y => y.student_id === x.student_id).class_id}|${x.time}`; if (seen.has(k)) throw new Error(`השעה ${x.time} נבחרה פעמיים באותה כיתה`); seen.add(k); }
+                    const r = await post(`/meetings/${m.id}/autofill`, { items });
+                    ok(`שובצו ${r.done.length}${r.failed.length ? ` · לא שובצו: ${r.failed.map(x => `${x.name} (${x.why})`).join(', ')}` : ''}`);
+                    reload();
+                } }, { label: 'ביטול' }] });
         };
         $$('[data-compact]', el).forEach(b => b.onclick = async () => {
             let p;
+            const html = b.innerHTML; b.disabled = true; b.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> מחשב...';
             try { p = await get(`/meetings/${m.id}/compact?class_id=${b.dataset.compact}`); } catch (e) { return fail(e); }
+            finally { b.disabled = false; b.innerHTML = html; }
             if (!p.moves.length) return ok('אין חורים שאפשר לסגור בכיתה הזו');
             modal({ title: 'הצעה לצופף את הפגישות', icon: 'fa-compress-alt', wide: true,
                 body: `<p>הפגישות יסתיימו ב־<b>${p.new_end}</b> במקום ${p.old_end}. ${p.moves.length} הורים יעברו לשעה מוקדמת יותר:</p>
@@ -231,6 +253,26 @@ export const BookingsView = {
                     const r = await post(`/meetings/${m.id}/compact`, { class_id: +b.dataset.compact });
                     ok(`הוזזו ${r.moved} פגישות`); reload();
                 } }, { label: 'ביטול' }] });
+        });
+        const opOf = id => (data.ops || []).find(o => o.id === +id);
+        const slot = x => x ? `<b>${x.time}</b>–${x.end}` : '<span class="text-muted">לא היה קבוע</span>';
+        $$('[data-op-view]', el).forEach(b => b.onclick = () => {
+            const o = opOf(b.dataset.opView);
+            modal({ title: o.title, icon: 'fa-history', wide: true,
+                body: `<p class="text-muted">${esc(String(o.at).slice(0, 16))} · ${esc(o.by || '')}${o.undone_at ? ` · שוחזר ${esc(String(o.undone_at).slice(0, 16))} ע״י ${esc(o.undone_by || '')}` : ''}</p>
+                    <div class="table-container"><table class="modern-table"><thead><tr><th>כיתה</th><th>תלמיד</th><th>לפני</th><th>אחרי</th></tr></thead>
+                    <tbody>${o.items.map(i => `<tr><td>${esc(i.class_name)}</td><td>${esc(i.name)}</td><td class="num">${slot(i.before)}</td><td class="num">${slot(i.after)}</td></tr>`).join('')}</tbody></table></div>`,
+                buttons: [{ label: 'סגירה', cls: 'btn-primary' }] });
+        });
+        $$('[data-op-undo]', el).forEach(b => b.onclick = async () => {
+            const o = opOf(b.dataset.opUndo);
+            if (!await confirmDialog('שחזור', `להחזיר את ${o.items.length} התלמידים של "${o.title}" למצב שלפני? ${o.kind === 'autofill' ? 'הפגישות שנקבעו אוטומטית יימחקו.' : 'כל אחד יחזור לשעה הקודמת שלו.'} מי שהפגישה שלו שונתה מאז — לא ייגעו בו.`, { okLabel: 'שחזור' })) return;
+            b.disabled = true; b.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> משחזר...';
+            try {
+                const r = await post(`/meetings/${m.id}/ops/${o.id}/undo`, {});
+                ok(`שוחזרו ${r.restored}${r.skipped.length ? ` · לא שוחזרו ${r.skipped.length}: ${r.skipped.join(', ')}` : ''}`);
+                reload();
+            } catch (e) { fail(e); b.disabled = false; b.innerHTML = '<i class="fas fa-undo"></i> שחזור'; }
         });
         $('#bExport', el).onclick = () => {
             const rows = [...shown].sort((a, b) => a.class_name.localeCompare(b.class_name, 'he') || (a.start_min ?? 99999) - (b.start_min ?? 99999));

@@ -105,12 +105,15 @@ export function modal({ title, icon = '', body, buttons = [], wide = false, onOp
             const b = buttons[+btn.dataset.i];
             if (!b.action) return close();
             btn.disabled = true;
+            const html = btn.innerHTML;
+            btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> רגע...';
             try {
                 if (await b.action(back) !== false) close();
             } catch (e) {
                 fail(e);
             } finally {
                 btn.disabled = false;
+                btn.innerHTML = html;
             }
         };
     });

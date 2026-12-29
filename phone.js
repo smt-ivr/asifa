@@ -122,7 +122,8 @@ export async function meetingBookings(env, ctx, meetingId) {
         classes[class_id] = { start: hhmm(setup.start), end: hhmm(setup.end), overflow: setup.overflow ? hhmm(setup.overflow) : null, open_until: hhmm(open), step: setup.step, durations: setup.durations,
             blocked: blocked.filter(b => b.class_id === class_id).map(b => hhmm(b.slot_min)) };
     }));
-    return { rows, totals, classes, capacity_mode: meeting.capacity_mode, phone_status: meeting.phone_status };
+    const ops = await listOps(env, t, meetingId);
+    return { rows, totals, classes, capacity_mode: meeting.capacity_mode, phone_status: meeting.phone_status, ops };
 }
 
 export async function deleteBooking(env, ctx, meetingId, studentId) {
@@ -240,13 +241,16 @@ async function rulesOf(env, t, meetingId) {
     return map;
 }
 
-// POST /meetings/:id/autofill { class_ids: [...] } — כל מי שלא קבע ולא הודיע: השעה הפנויה הראשונה (בלי חורים), באורך הקצר
+// POST /meetings/:id/autofill
+//   { class_ids }                 → תכנית בלבד (לא נשמר כלום): לכל מי שלא קבע — השעה המוצעת + שעות אפשריות אחרות
+//   { items: [{student_id, time}] } → שמירה של התכנית (אחרי שהמזכיר ראה ושינה), נרשם ביומן לשחזור
 export async function autofill(request, env, ctx, meetingId) {
     requireTenant(ctx);
     const t = tables(ctx.tenant.id);
     const b = await readJson(request);
     const meeting = await env.DB.prepare(`SELECT * FROM ${t.meetings} WHERE id = ?`).bind(meetingId).first();
     if (!meeting) throw notFound('האסיפה לא נמצאה');
+    if (Array.isArray(b.items)) return autofillApply(env, ctx, t, meetingId, b.items);
     const only = Array.isArray(b.class_ids) && b.class_ids.length ? new Set(b.class_ids.map(Number)) : null;
     const rules = await rulesOf(env, t, meetingId);
     const { results: kids } = await env.DB.prepare(`SELECT s.id, s.first_name, s.last_name, s.class_id, c.name class_name FROM ${t.students} s
@@ -256,24 +260,51 @@ export async function autofill(request, env, ctx, meetingId) {
         ORDER BY c.sort_order, c.name, s.last_name, s.first_name`).bind(meetingId).all();
     // מי שיש לו הגבלה — קודם, כדי שיקבל שעה טובה
     const list = kids.filter(k => !only || only.has(k.class_id)).sort((a, z) => (rules.has(z.id) ? 1 : 0) - (rules.has(a.id) ? 1 : 0));
-    const setups = new Map(), done = [], failed = [];
+    const setups = new Map(), taken = new Map(), planned = new Map(), plan = [], failed = [];
     for (const k of list) {
-        if (!setups.has(k.class_id)) setups.set(k.class_id, await classSetup(env, ctx.tenant.id, meetingId, k.class_id));
-        const setup = setups.get(k.class_id);
+        if (!setups.has(k.class_id)) {
+            setups.set(k.class_id, await classSetup(env, ctx.tenant.id, meetingId, k.class_id));
+            taken.set(k.class_id, await takenSlots(env, ctx.tenant.id, meetingId, k.class_id));
+        }
+        const setup = setups.get(k.class_id), tk = taken.get(k.class_id);
         const rule = rules.get(k.id) || { blocks: [], beforeEnd: 0 };
         const duration = setup.durations[0];
-        const busy = [...await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, k.id), k.id), ...rule.blocks];
+        const fam = await familyOf(env, ctx.tenant.id, k.id);
+        // מה שכבר תוכנן בסימולציה: שעות בכיתה הזו + שעות של האחים
+        const sim = [...planned.entries()].filter(([id, p]) => p.class_id === k.class_id || fam.includes(id)).map(([, p]) => [p.start, p.start + p.duration]);
+        const busy = [...await familyBusy(env, ctx.tenant.id, meetingId, fam, k.id), ...rule.blocks, ...sim];
         let limit = await windowEnd(env, ctx.tenant.id, meeting, setup);
         let starts = await availableStarts(env, ctx.tenant.id, meetingId, setup, duration, k.id, busy, null, limit);
         if (!starts.length) { limit = hardEnd(setup); starts = await availableStarts(env, ctx.tenant.id, meetingId, setup, duration, k.id, busy, null, limit); }
-        starts = refineStarts(starts, { setup, duration, limit, beforeEnd: rule.beforeEnd, noGaps: true, taken: await takenSlots(env, ctx.tenant.id, meetingId, setup.class_id) });
+        const all = await availableStarts(env, ctx.tenant.id, meetingId, setup, duration, k.id, busy, null, hardEnd(setup));
+        starts = refineStarts(starts, { setup, duration, limit, beforeEnd: rule.beforeEnd, noGaps: true, taken: tk });
         const name = `${k.first_name} ${k.last_name}`;
         if (!starts.length) { failed.push({ name, class_name: k.class_name }); continue; }
-        try {
-            await book(env, ctx.tenant.id, { meetingId, setup, studentId: k.id, start: starts[0], duration, source: 'auto', busy, limit });
-            done.push({ name, class_name: k.class_name, time: hhmm(starts[0]) });
-        } catch (e) { failed.push({ name, class_name: k.class_name }); }
+        const s0 = starts[0];
+        planned.set(k.id, { class_id: k.class_id, start: s0, duration });
+        for (let x = s0; x < s0 + duration; x += setup.step) tk.add(x);
+        plan.push({ student_id: k.id, name, class_id: k.class_id, class_name: k.class_name, time: hhmm(s0), duration, note: rule.beforeEnd ? `לא ב־${rule.beforeEnd} הדקות האחרונות` : '', options: all.map(hhmm) });
     }
+    return { plan, failed };
+}
+
+async function autofillApply(env, ctx, t, meetingId, items) {
+    const done = [], failed = [];
+    for (const it of items.slice(0, 500)) {
+        const st = await env.DB.prepare(`SELECT s.id, s.first_name, s.last_name, s.class_id, c.name class_name FROM ${t.students} s JOIN ${t.classes} c ON c.id = s.class_id WHERE s.id = ?`).bind(int(it.student_id)).first();
+        if (!st) continue;
+        const name = `${st.first_name} ${st.last_name}`;
+        if (await env.DB.prepare(`SELECT 1 FROM ${t.bookings} WHERE meeting_id = ? AND student_id = ?`).bind(meetingId, st.id).first()) { failed.push({ name, class_name: st.class_name, why: 'כבר קבע בינתיים' }); continue; }
+        const setup = await classSetup(env, ctx.tenant.id, meetingId, st.class_id);
+        const start = toMin(it.time);
+        const duration = setup.durations.includes(int(it.duration)) ? int(it.duration) : setup.durations[0];
+        const busy = await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, st.id), st.id);
+        try {
+            await book(env, ctx.tenant.id, { meetingId, setup, studentId: st.id, start, duration, source: 'auto', busy, limit: hardEnd(setup) });
+            done.push({ student_id: st.id, name, class_name: st.class_name, time: hhmm(start), before: null, after: { start, duration, source: 'auto' } });
+        } catch (e) { failed.push({ name, class_name: st.class_name, why: `${it.time} תפוסה` }); }
+    }
+    if (done.length) await recordOp(env, t, ctx, meetingId, 'autofill', `שיבוץ אוטומטי — ${done.length} תלמידים`, done);
     return { done, failed };
 }
 
@@ -327,12 +358,62 @@ export async function applyCompact(request, env, ctx, meetingId) {
     const { setup, moves } = await compactPlan(env, ctx, meetingId, int(b.class_id));
     const t = tables(ctx.tenant.id);
     const order = [...moves].sort((a, z) => a.to_min - z.to_min);
-    let n = 0;
+    const cls = await env.DB.prepare(`SELECT name FROM ${t.classes} WHERE id = ?`).bind(setup.class_id).first();
+    const done = [];
     for (const m of order) {
-        const cur = await env.DB.prepare(`SELECT source FROM ${t.bookings} WHERE meeting_id = ? AND student_id = ?`).bind(meetingId, m.student_id).first();
+        const cur = await env.DB.prepare(`SELECT start_min, duration, source FROM ${t.bookings} WHERE meeting_id = ? AND student_id = ?`).bind(meetingId, m.student_id).first();
+        if (!cur) continue;
         const busy = await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, m.student_id), m.student_id);
-        try { await book(env, ctx.tenant.id, { meetingId, setup, studentId: m.student_id, start: m.to_min, duration: m.duration, source: (cur && cur.source) || 'web', busy, limit: hardEnd(setup) }); n++; }
-        catch (e) { /* נתפס בינתיים — מדלגים */ }
+        try {
+            await book(env, ctx.tenant.id, { meetingId, setup, studentId: m.student_id, start: m.to_min, duration: m.duration, source: cur.source || 'web', busy, limit: hardEnd(setup) });
+            done.push({ student_id: m.student_id, name: m.name, class_name: cls ? cls.name : '', before: { start: cur.start_min, duration: cur.duration, source: cur.source }, after: { start: m.to_min, duration: m.duration, source: cur.source } });
+        } catch (e) { /* נתפס בינתיים — מדלגים */ }
     }
-    return { moved: n, planned: moves.length };
+    if (done.length) await recordOp(env, t, ctx, meetingId, 'compact', `צופף ${cls ? cls.name : ''} — ${done.length} הזזות`, done);
+    return { moved: done.length, planned: moves.length };
+}
+
+// ============================================================
+//  יומן פעולות אוטומטיות + שחזור
+// ============================================================
+const byName = ctx => (ctx.user && (ctx.user.name || ctx.user.username)) || 'מזכירות';
+
+async function recordOp(env, t, ctx, meetingId, kind, title, items) {
+    await env.DB.prepare(`INSERT INTO ${t.ops} (meeting_id, kind, title, items, by_name, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+        .bind(meetingId, kind, title, JSON.stringify(items), byName(ctx), getLocalTime()).run();
+}
+
+async function listOps(env, t, meetingId) {
+    const { results } = await env.DB.prepare(`SELECT * FROM ${t.ops} WHERE meeting_id = ? ORDER BY id DESC LIMIT 30`).bind(meetingId).all();
+    const fmt = x => x ? { time: hhmm(x.start), end: hhmm(x.start + x.duration) } : null;
+    return results.map(o => ({ id: o.id, kind: o.kind, title: o.title, by: o.by_name, at: o.created_at, undone_at: o.undone_at, undone_by: o.undone_by, undo_note: o.undo_note,
+        items: JSON.parse(o.items).map(i => ({ name: i.name, class_name: i.class_name, before: fmt(i.before), after: fmt(i.after) })) }));
+}
+
+// POST /meetings/:id/ops/:opId/undo — מחזיר כל תלמיד למצב שלפני, רק אם הפגישה שלו לא השתנתה מאז
+export async function undoOp(env, ctx, meetingId, opId) {
+    requireTenant(ctx);
+    const t = tables(ctx.tenant.id);
+    const op = await env.DB.prepare(`SELECT * FROM ${t.ops} WHERE id = ? AND meeting_id = ?`).bind(opId, meetingId).first();
+    if (!op) throw notFound('הפעולה לא נמצאה');
+    if (op.undone_at) throw badRequest('הפעולה כבר שוחזרה');
+    const items = JSON.parse(op.items);
+    let restored = 0;
+    const skipped = [];
+    // בסדר הפוך — כדי שהשעות הקודמות יתפנו לפני שמחזירים אליהן
+    for (const i of [...items].reverse()) {
+        const cur = await env.DB.prepare(`SELECT start_min, duration FROM ${t.bookings} WHERE meeting_id = ? AND student_id = ?`).bind(meetingId, i.student_id).first();
+        if (!cur || cur.start_min !== i.after.start || cur.duration !== i.after.duration) { skipped.push(`${i.name} — הפגישה שונתה מאז`); continue; }
+        if (!i.before) { await cancelBooking(env, ctx.tenant.id, meetingId, i.student_id); restored++; continue; }
+        const st = await env.DB.prepare(`SELECT class_id FROM ${t.students} WHERE id = ?`).bind(i.student_id).first();
+        const setup = await classSetup(env, ctx.tenant.id, meetingId, st.class_id);
+        const busy = await familyBusy(env, ctx.tenant.id, meetingId, await familyOf(env, ctx.tenant.id, i.student_id), i.student_id);
+        try {
+            await book(env, ctx.tenant.id, { meetingId, setup, studentId: i.student_id, start: i.before.start, duration: i.before.duration, source: i.before.source || 'web', busy, limit: hardEnd(setup) });
+            restored++;
+        } catch (e) { skipped.push(`${i.name} — השעה הקודמת כבר תפוסה`); }
+    }
+    await env.DB.prepare(`UPDATE ${t.ops} SET undone_at = ?, undone_by = ?, undo_note = ? WHERE id = ?`)
+        .bind(getLocalTime(), byName(ctx), skipped.length ? skipped.join(' · ') : null, opId).run();
+    return { restored, skipped };
 }
