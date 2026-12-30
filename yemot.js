@@ -479,6 +479,8 @@ async function enter(env, n, c, kids, prefix) {
     if (c.reg.state === 'notyet') {
         return bye(...prefix, 'ההרשמה לאסיפת ההורים עדיין לא נפתחה', 'ההרשמה עבורכם תיפתח', ...dateTimeParts(c.reg.opens), 'תודה ולהתראות');
     }
+    // ההרשמה נסגרה: משמיעים מיד את כל הפגישות של המשפחה (בלי לבחור ילד)
+    if (c.reg.state === 'locked' && kids.length > 1) prefix = [...prefix, c.settings.locked_text, ...kids.flatMap(k => kidStatus(c, k))];
     return kidsMenu(n, c, kids, prefix);
 }
 

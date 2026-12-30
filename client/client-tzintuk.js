@@ -11,6 +11,7 @@ const TYPES = [['father', 'אב'], ['mother', 'אם'], ['home', 'בית']];
 const WHO = [
     ['some', 'יש ילד שעוד לא קבע', 'משפחה שקבעה לילד אחד ועוד לא לשני — מקבלת'],
     ['none', 'לא קבעו לאף ילד', 'רק משפחות שעוד לא קבעו כלום'],
+    ['booked', 'כל מי שקבע פגישה', 'משפחות שיש להן לפחות פגישה אחת שנקבעה — למשל לתזכורת לשמוע את השעות'],
     ['all', 'כל ההורים', 'כולל מי שכבר קבע']
 ];
 
@@ -77,7 +78,8 @@ export const TzintukView = {
         const matches = f => {
             if (st.who === 'some' && !f.open) return false;
             if (st.who === 'none' && !f.allOpen) return false;
-            const kids = st.who === 'all' ? f.kids : f.kids.filter(k => k.st === 'none');
+            if (st.who === 'booked' && !f.kids.some(k => k.st === 'booked')) return false;
+            const kids = st.who === 'all' ? f.kids : f.kids.filter(k => k.st === (st.who === 'booked' ? 'booked' : 'none'));
             if (!kids.some(k => st.classes.has(k.class_id))) return false;
             if (st.q && !(f.phone + ' ' + f.kids.map(k => k.name).join(' ')).includes(st.q)) return false;
             if (st.types.has(f.type)) return true;
