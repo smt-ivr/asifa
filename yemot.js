@@ -483,7 +483,7 @@ async function enter(env, n, c, kids, prefix) {
         return bye(...prefix, 'ההרשמה לאסיפת ההורים עדיין לא נפתחה', 'ההרשמה עבורכם תיפתח', ...dateTimeParts(c.reg.opens), 'תודה ולהתראות');
     }
     // ההרשמה נסגרה: משמיעים מיד את כל הפגישות של המשפחה — "לעדכונכם נקבעה פגישה עבור ... וכן עבור ..."
-    if (c.reg.state === 'locked') { c.announced = true; return kidsMenu(n, c, kids, [...prefix, ...lockedSummary(kids)]); }
+    if (c.reg.state === 'locked') return bye(...prefix, ...lockedSummary(kids), 'תודה ולהתראות');
     return kidsMenu(n, c, kids, prefix);
 }
 
