@@ -195,7 +195,8 @@ function kidActions(c, k) {
 
 function kidScreen(n, c, kids, k, prefix = []) {
     const acts = kidActions(c, k);
-    const parts = [...prefix, ...kidStatus(c, k)];
+    const parts = [...prefix, ...(c.announced ? [] : kidStatus(c, k))];
+    c.announced = false;
     if (c.reg.state === 'locked') parts.push(c.settings.locked_text, c.settings.locked_note);
     parts.push(...acts.map(a => a.label));
     let allowed = acts.map(a => a.key).join('');
@@ -331,6 +332,8 @@ export async function handleYemot(url, env, pathId) {
             return askId(n, [welcome, c.phone ? settings.unknown_text : 'המספר שלכם חסוי ולכן לא ניתן לזהות אתכם לפי הטלפון',
                 'כדי להמשיך נא הקישו את מספר תעודת הזהות של אחד מילדיכם הלומדים במוסד ובסיומו סולמית']);
         }
+        // ההרשמה נסגרה — בלי הודעת הפתיחה, ישר "שלום ... לעדכונכם"
+        if (regState(c.meeting, kids.length).state === 'locked') return enter(env, n, c, kids, [greeting(kids)]);
         return enter(env, n, c, kids, [welcome, greeting(kids)]);
     }
 
@@ -479,9 +482,20 @@ async function enter(env, n, c, kids, prefix) {
     if (c.reg.state === 'notyet') {
         return bye(...prefix, 'ההרשמה לאסיפת ההורים עדיין לא נפתחה', 'ההרשמה עבורכם תיפתח', ...dateTimeParts(c.reg.opens), 'תודה ולהתראות');
     }
-    // ההרשמה נסגרה: משמיעים מיד את כל הפגישות של המשפחה (בלי לבחור ילד)
-    if (c.reg.state === 'locked' && kids.length > 1) prefix = [...prefix, c.settings.locked_text, ...kids.flatMap(k => kidStatus(c, k))];
+    // ההרשמה נסגרה: משמיעים מיד את כל הפגישות של המשפחה — "לעדכונכם נקבעה פגישה עבור ... וכן עבור ..."
+    if (c.reg.state === 'locked') { c.announced = true; return kidsMenu(n, c, kids, [...prefix, ...lockedSummary(kids)]); }
     return kidsMenu(n, c, kids, prefix);
+}
+
+function lockedSummary(kids) {
+    const out = [];
+    let first = true;
+    for (const k of kids.filter(x => x.booking)) {
+        out.push(`${first ? 'לעדכונכם נקבעה פגישה עבור' : 'וכן עבור'} ${kidLabel(k)} ${teacherOf(k)}`, `בשעה ${speakTime(k.booking.start_min)}`);
+        first = false;
+    }
+    for (const k of kids.filter(x => !x.booking)) out.push(...kidStatus(null, k));
+    return out;
 }
 
 async function confirmBooking(env, n, c, kids, kid, duration, start) {
