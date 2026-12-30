@@ -82,7 +82,7 @@ const FILES = {
 };
 // גרסת המערכת — כל עדכון (קטן או גדול) מעלה את הספרה האחרונה באחת: 1.0.3 -> 1.0.4 -> 1.0.5 ...
 // הדף בודק אותה כל 30 שניות ומציע לרענן כשהיא השתנתה.
-const APP_VERSION = '1.0.8';
+const APP_VERSION = '1.0.9';
 const clientVersion = () => APP_VERSION;
 const REG_FILES = {
     '/reg.css': [regCss, CSS],

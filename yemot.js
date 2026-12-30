@@ -451,6 +451,9 @@ export async function handleYemot(url, env, pathId) {
             return offer(n, c, kid, step.d, next ?? starts[0], next === undefined ? ['אין שעות פנויות מאוחרות יותר, חוזרים לשעה הפנויה הראשונה'] : ['השעה הפנויה הבאה']);
         }
 
+        case 'lr':
+            return v === '1' ? lockedScreen(n, c, kids) : bye('תודה ולהתראות');
+
         case 'aa': {
             if (v !== '1' || !canAbsentAll(c, kids)) return kidsMenu(n, c, kids);
             for (const k of kids) if (!k.absent) await markAbsent(env, tenant.id, c.meeting.id, k.id, { phone: c.phone || null, source: 'phone', note: 'כל המשפחה' });
@@ -483,9 +486,12 @@ async function enter(env, n, c, kids, prefix) {
         return bye(...prefix, 'ההרשמה לאסיפת ההורים עדיין לא נפתחה', 'ההרשמה עבורכם תיפתח', ...dateTimeParts(c.reg.opens), 'תודה ולהתראות');
     }
     // ההרשמה נסגרה: משמיעים מיד את כל הפגישות של המשפחה — "לעדכונכם נקבעה פגישה עבור ... וכן עבור ..."
-    if (c.reg.state === 'locked') return bye(...prefix, ...lockedSummary(kids), 'תודה ולהתראות');
+    if (c.reg.state === 'locked') return lockedScreen(n, c, kids, prefix);
     return kidsMenu(n, c, kids, prefix);
 }
+
+// רק שמיעה חוזרת (1) — כל הקשה אחרת מסיימת
+const lockedScreen = (n, c, kids, prefix = []) => ask(n, 'lr', { u: c.u }, [...prefix, ...lockedSummary(kids), 'לשמיעה חוזרת הקישו 1'], { allowed: '1' });
 
 function lockedSummary(kids) {
     const out = [];
